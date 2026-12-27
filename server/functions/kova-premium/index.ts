@@ -1,0 +1,146 @@
+// KOVA Premium, on Supabase's servers. The app calls it to:
+//   checkout -> the Polar page where people pay for Premium
+//   refresh  -> asks Polar if this person has Premium, and writes it down
+//   manage   -> Polar's page to cancel or change the payment card
+//   delete   -> erases this person's account
+//   draw     -> makes a picture with Cloudflare's free picture maker (FLUX.1 schnell)
+// Secrets it needs (Supabase > Edge Functions > Secrets):
+//   POLAR_ACCESS_TOKEN  an Organization Access Token from Polar (Settings > Developers)
+//   POLAR_PRODUCT_ID    the ID of the "KOVA Premium" product in Polar
+//   POLAR_SERVER        "sandbox" while testing, "production" when it's real
+//   CLOUDFLARE_ACCOUNT_ID  your Cloudflare account ID (for pictures)
+//   CLOUDFLARE_API_TOKEN   a Cloudflare API token with "Workers AI" permission (for pictures)
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const SUPABASE = Deno.env.get("SUPABASE_URL")!;
+const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
+const ADMIN = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const TOKEN = Deno.env.get("POLAR_ACCESS_TOKEN") ?? "";
+const PRODUCT = Deno.env.get("POLAR_PRODUCT_ID") ?? "";
+const POLAR = Deno.env.get("POLAR_API") ?? // only for tests
+  (Deno.env.get("POLAR_SERVER") === "production" ? "https://api.polar.sh" : "https://sandbox-api.polar.sh");
+
+const CLOUDFLARE_ACCOUNT = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") ?? "";
+const CLOUDFLARE_TOKEN = Deno.env.get("CLOUDFLARE_API_TOKEN") ?? "";
+const CLOUDFLARE = Deno.env.get("CLOUDFLARE_API") ?? "https://api.cloudflare.com/client/v4"; // another address only for tests
+
+const HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Content-Type": "application/json",
+};
+const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: HEADERS });
+
+async function polar(path: string, body?: unknown) {
+  const reply = await fetch(POLAR + path, {
+    method: body ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await reply.json().catch(() => ({}));
+  return { ok: reply.ok, status: reply.status, data };
+}
+
+// One picture from a description in English. Gives back the picture as base64 JPEG.
+async function makePicture(prompt: string) {
+  const reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt, steps: 4, seed: Math.floor(Math.random() * 2 ** 31) }),
+  });
+  const data = await reply.json().catch(() => ({}));
+  const image = data?.result?.image ?? data?.image;
+  if (reply.ok && typeof image === "string" && image.length > 100) return { image };
+  const said = JSON.stringify(data?.errors ?? data).slice(0, 300);
+  const full = reply.status === 429 || /allocation|limit|quota|neurons|4006/i.test(said);
+  return { problem: full ? "full" : `the picture maker answered ${reply.status}: ${said}` };
+}
+
+// Only addresses that start like the app's own address can be used to come back
+function safeBack(back: unknown, origin: string | null) {
+  if (typeof back !== "string") return null;
+  try {
+    const url = new URL(back);
+    if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") return null;
+    if (origin && url.origin !== origin) return null;
+    return url.origin + url.pathname;
+  } catch {
+    return null;
+  }
+}
+
+Deno.serve(async (request) => {
+  try {
+    return await handle(request);
+  } catch (error) {
+    return answer({ error: String(error instanceof Error ? error.message : error) }, 500);
+  }
+});
+
+async function handle(request: Request): Promise<Response> {
+  if (request.method === "OPTIONS") return new Response("ok", { headers: HEADERS });
+  if (request.method !== "POST") return answer({ error: "Use POST" }, 405);
+
+  // Who is asking: the app sends the signed-in person's token
+  const asPerson = createClient(SUPABASE, ANON, { global: { headers: { Authorization: request.headers.get("Authorization") ?? "" } } });
+  const { data: { user } } = await asPerson.auth.getUser();
+  if (!user) return answer({ error: "Sign in first" }, 401);
+
+  const { action, back, prompt } = await request.json().catch(() => ({}));
+  const admin = createClient(SUPABASE, ADMIN);
+
+  if (action === "delete") {
+    const { error } = await admin.auth.admin.deleteUser(user.id); // their usage and premium rows go with it
+    return error ? answer({ error: error.message }, 500) : answer({ deleted: true });
+  }
+
+  if (action === "draw") {
+    if (!CLOUDFLARE_ACCOUNT || !CLOUDFLARE_TOKEN) return answer({ allowed: true, problem: "off" }); // the app explains it
+    const words = typeof prompt === "string" ? prompt.trim().slice(0, 1500) : "";
+    if (words.length < 3) return answer({ error: "Say what the picture should show" }, 400);
+    const { data: counted, error } = await admin.rpc("use_picture", { person: user.id });
+    if (error) return answer({ error: error.message }, 500);
+    if (!counted.allowed) return answer({ allowed: false, made: counted.made, limit: counted.limit });
+    const made = await makePicture(words);
+    if (!("image" in made)) {
+      await admin.rpc("give_back_picture", { person: user.id }); // it didn't work, so it doesn't count
+      return answer({ allowed: true, problem: made.problem, made: counted.made - 1, limit: counted.limit });
+    }
+    return answer({ allowed: true, image: made.image, made: counted.made, limit: counted.limit });
+  }
+
+  if (!TOKEN || !PRODUCT) return answer({ error: "Premium isn't set up yet (POLAR_ACCESS_TOKEN or POLAR_PRODUCT_ID is missing)" }, 503);
+
+  if (action === "checkout") {
+    const home = safeBack(back, request.headers.get("Origin"));
+    const made = await polar("/v1/checkouts/", {
+      products: [PRODUCT],
+      external_customer_id: user.id, // so Polar knows which KOVA account paid
+      customer_email: user.email ?? null,
+      success_url: home ? `${home}?premium=thanks` : null,
+      metadata: { kova_user: user.id },
+    });
+    if (!made.ok) return answer({ error: `Polar said no (${made.status})` }, 502);
+    return answer({ url: made.data.url });
+  }
+
+  if (action === "manage") {
+    const made = await polar("/v1/customer-sessions/", { external_customer_id: user.id });
+    if (!made.ok) return answer({ error: "You don't have Premium yet" }, 404);
+    return answer({ url: made.data.customer_portal_url });
+  }
+
+  // refresh: does Polar say this person pays for Premium?
+  const state = await polar(`/v1/customers/external/${encodeURIComponent(user.id)}/state`);
+  if (!state.ok && state.status !== 404) return answer({ error: `Polar didn't answer (${state.status})` }, 502);
+  const paid = (state.ok ? state.data.active_subscriptions ?? [] : [])
+    .filter((each: { product_id: string; status: string }) => each.product_id === PRODUCT && ["active", "trialing"].includes(each.status));
+  const end = paid.map((each: { current_period_end: string | null }) => each.current_period_end).filter(Boolean).sort().pop();
+  // One extra day, so a renewal never leaves anyone locked out for a moment
+  const until = end ? new Date(new Date(end).getTime() + 864e5).toISOString() : null;
+  const active = paid.length > 0;
+  const { error } = await admin.from("premium").upsert({ user_id: user.id, active, until, updated_at: new Date().toISOString() });
+  if (error) return answer({ error: error.message }, 500);
+  return answer({ premium: active, until });
+}

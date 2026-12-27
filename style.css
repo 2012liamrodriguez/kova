@@ -54,6 +54,17 @@ body.kv-thinking #orb .sphere { animation-duration: 1.3s; }
 body.kv-thinking #orb .ring { animation-duration: 5s; }
 body.kv-writing #orb .sphere { animation-duration: 2.4s; }
 @keyframes breathe { 50% { transform: scale(1.05); filter: brightness(1.15); } }
+/* The living orb (orb.js) draws on this canvas; the simple orb above is only for phones without WebGL */
+#kova-orb { position: fixed; inset: 0; width: 100vw; height: 100dvh; z-index: 0; pointer-events: none; transition: opacity .8s; }
+body.kv-orb #orb > * { display: none; }
+body.kv-chat #kova-orb { opacity: .5; }
+body.kv-chat.kv-thinking #kova-orb, body.kv-chat.kv-writing #kova-orb { opacity: .75; }
+::highlight(kova-0) { color: var(--signal); text-shadow: 0 0 14px var(--signal); }
+::highlight(kova-1) { color: color-mix(in srgb, var(--signal) 84%, #fff); text-shadow: 0 0 11px var(--signal); }
+::highlight(kova-2) { color: color-mix(in srgb, var(--signal) 66%, #fff); text-shadow: 0 0 8px var(--signal); }
+::highlight(kova-3) { color: color-mix(in srgb, var(--signal) 48%, #fff); text-shadow: 0 0 5px var(--signal); }
+::highlight(kova-4) { color: color-mix(in srgb, var(--signal) 30%, #fff); }
+::highlight(kova-5) { color: color-mix(in srgb, var(--signal) 14%, #fff); }
 @keyframes turn { to { transform: rotate(360deg); } }
 
 /* Setup and "can't run" screens */
@@ -114,7 +125,15 @@ body.kv-chat .hello { display: none; }
 .bars i { width: 4px; height: 100%; border-radius: 4px; background: var(--signal); transform: scaleY(.25); animation: bar .9s ease-in-out infinite alternate; }
 .bars i:nth-child(2) { animation-delay: -.6s; } .bars i:nth-child(3) { animation-delay: -.25s; } .bars i:nth-child(4) { animation-delay: -.8s; }
 @keyframes bar { to { transform: scaleY(1); } }
-.tools { display: flex; gap: 2px; margin-top: 2px; }
+.me .photo { display: block; width: min(64vw, 260px); max-height: 320px; object-fit: cover; margin: -4px -10px 8px; border-radius: 14px; }
+.kova .made { margin: 0 0 8px; width: min(100%, 420px); aspect-ratio: 1; border-radius: 20px; overflow: hidden; border: 1px solid var(--edge); background: var(--answer); animation: send .6s cubic-bezier(.16, 1, .3, 1) both; }
+.kova .made img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.kova .links { margin: 6px 4px 0; color: var(--quiet); font-size: calc(var(--size) - 3px); overflow-wrap: anywhere; }
+.kova .links a { color: color-mix(in srgb, var(--signal) 60%, #fff); text-decoration: none; }
+.kova .do { width: auto; margin: 10px 0 2px; padding: 0 22px; min-height: 46px; }
+.attached img { width: 44px; height: 44px; flex: none; object-fit: cover; border-radius: 10px; }
+.attached span { flex: 1; }
+.tools { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }
 .tools button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--quiet); font-size: calc(var(--size) - 3px); }
 .tools button:active { background: var(--glass); color: var(--text); }
 .tools svg { width: 16px; height: 16px; }

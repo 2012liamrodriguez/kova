@@ -6,8 +6,8 @@ const CACHE = "kova-plan";
 const OFFLINE_PREMIUM_DAYS = 7; // how long Premium keeps working on the phone without checking
 let client = null;
 
-export const accountsOn = !!(window.KOVA_TEST_SUPABASE || ACCOUNTS.supabaseUrl);
-export const options = ACCOUNTS;
+export const accountsOn = !!(window.KOVA_TEST_SUPABASE || (ACCOUNTS.supabaseUrl && !window.KOVA_TEST_NO_ACCOUNTS));
+export const options = { ...ACCOUNTS, ...(window.KOVA_TEST_ACCOUNTS || {}) }; // tests can show every button
 
 function appUrl() {
   return location.origin + location.pathname.replace(/index\.html$/, "");
@@ -138,6 +138,15 @@ async function ask(action) {
   if (error) throw error;
   if (data && data.error) throw new Error(data.error);
   return data;
+}
+
+// A picture from words, made on the server (it counts the pictures of each day)
+export async function draw(prompt) {
+  if (!accountsOn) return { allowed: true, problem: "off" };
+  const { data, error } = await client.functions.invoke("kova-premium", { body: { action: "draw", prompt } });
+  if (error) throw error;
+  if (data && data.error) throw new Error(data.error);
+  return data; // { allowed, image (base64 JPEG) or problem, made, limit }
 }
 
 export const checkoutUrl = async () => (await ask("checkout")).url;
