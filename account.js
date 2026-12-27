@@ -1,0 +1,141 @@
+// KOVA's accounts and Premium, with Supabase (sign-in and counting messages) and Polar (payments).
+// The phone keeps a copy of your plan, so KOVA still works for a while without the internet.
+import { ACCOUNTS } from "./config.js";
+
+const CACHE = "kova-plan";
+const OFFLINE_PREMIUM_DAYS = 7; // how long Premium keeps working on the phone without checking
+let client = null;
+
+export const accountsOn = !!(window.KOVA_TEST_SUPABASE || ACCOUNTS.supabaseUrl);
+export const options = ACCOUNTS;
+
+function appUrl() {
+  return location.origin + location.pathname.replace(/index\.html$/, "");
+}
+
+// The UTC day: the server counts by it, so everybody's day changes at the same moment
+export function utcDay(time = Date.now()) {
+  return new Date(time).toISOString().slice(0, 10);
+}
+
+export function resetTime() {
+  const next = new Date();
+  next.setUTCHours(24, 0, 0, 0);
+  return next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function readPlan() {
+  try { return JSON.parse(localStorage.getItem(CACHE) || "null"); } catch (error) { return null; }
+}
+function writePlan(plan) {
+  try { localStorage.setItem(CACHE, JSON.stringify({ ...plan, checked: Date.now() })); } catch (error) { /* fine */ }
+  return plan;
+}
+
+export function init() {
+  if (!accountsOn || client) return client;
+  client = window.KOVA_TEST_SUPABASE || window.supabase.createClient(ACCOUNTS.supabaseUrl, ACCOUNTS.supabaseKey, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: "pkce" },
+  });
+  return client;
+}
+
+export async function currentUser() {
+  if (!client) return null;
+  const { data } = await client.auth.getSession(); // works without the internet: it's kept on the phone
+  return (data && data.session && data.session.user) || null;
+}
+
+export function onChange(callback) {
+  if (client) client.auth.onAuthStateChange((event, session) => callback(event, session && session.user));
+}
+
+export async function signIn(provider) {
+  const { error } = await client.auth.signInWithOAuth({ provider, options: { redirectTo: appUrl() } });
+  if (error) throw error;
+}
+
+export async function sendCode(email) {
+  const { error } = await client.auth.signInWithOtp({ email, options: { emailRedirectTo: appUrl(), shouldCreateUser: true } });
+  if (error) throw error;
+}
+
+export async function checkCode(email, code) {
+  const { error } = await client.auth.verifyOtp({ email, token: code, type: "email" });
+  if (error) throw error;
+}
+
+export async function signOut() {
+  try { localStorage.removeItem(CACHE); } catch (error) { /* fine */ }
+  if (client) await client.auth.signOut();
+}
+
+// ---------------------------------------------------------------- the plan
+
+const unlimited = { premium: true, used: 0, limit: Infinity, allowed: true, free: true };
+
+export function plan() {
+  if (!accountsOn) return unlimited;
+  const kept = readPlan();
+  if (!kept) return { premium: false, used: 0, limit: ACCOUNTS.freeMessages };
+  const premium = kept.premium && (!kept.until || new Date(kept.until) > new Date()) &&
+    Date.now() - kept.checked < OFFLINE_PREMIUM_DAYS * 864e5;
+  const used = kept.day === utcDay() ? kept.used : 0;
+  return { ...kept, premium, used, limit: kept.limit || ACCOUNTS.freeMessages };
+}
+
+export const isPremium = () => plan().premium;
+
+// Asks the server how things are. Without the internet, the phone's copy answers.
+export async function status() {
+  if (!accountsOn) return unlimited;
+  try {
+    const { data, error } = await client.rpc("kova_status");
+    if (error) throw error;
+    return writePlan({ ...data, day: utcDay() });
+  } catch (error) {
+    return { ...plan(), offline: true };
+  }
+}
+
+// Checks with Polar if you paid, and tells the server
+export async function refresh() {
+  if (!accountsOn) return unlimited;
+  const { data, error } = await client.functions.invoke("kova-premium", { body: { action: "refresh" } });
+  if (error) throw error;
+  const now = await status();
+  return writePlan({ ...now, premium: !!data.premium || now.premium, until: data.until || now.until });
+}
+
+// One message. The server counts it, so the limit is the same on every phone.
+export async function useMessage() {
+  if (!accountsOn) return unlimited;
+  const kept = plan();
+  if (kept.premium && Date.now() - (readPlan() || {}).checked < 6 * 36e5) return { ...kept, allowed: true }; // checked lately: no wait
+  try {
+    const { data, error } = await client.rpc("use_message");
+    if (error) throw error;
+    return writePlan({ ...data, day: utcDay() });
+  } catch (error) {
+    // No internet: the phone counts, with the same limit
+    if (kept.premium) return { ...kept, allowed: true, offline: true };
+    const used = kept.used + 1;
+    if (used > kept.limit) return { ...kept, allowed: false, offline: true };
+    writePlan({ ...readPlan(), premium: false, used, day: utcDay(), limit: kept.limit });
+    return { ...kept, used, allowed: true, offline: true };
+  }
+}
+
+async function ask(action) {
+  const { data, error } = await client.functions.invoke("kova-premium", { body: { action, back: appUrl() } });
+  if (error) throw error;
+  if (data && data.error) throw new Error(data.error);
+  return data;
+}
+
+export const checkoutUrl = async () => (await ask("checkout")).url;
+export const manageUrl = async () => (await ask("manage")).url;
+export async function deleteAccount() {
+  await ask("delete");
+  await signOut();
+}

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>KOVA</title>
+<meta name="description" content="KOVA, your personal AI assistant. It runs inside your phone, without the internet.">
+<meta name="theme-color" content="#07060F">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="KOVA">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=Geist:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="kv-start">
+<div id="orb" aria-hidden="true"><div class="ring"></div><div class="ring two"></div><div class="sphere"></div></div>
+
+<!-- Sign in -->
+<section id="signin" class="screen" hidden>
+  <div class="setup-box">
+    <h1>KOVA</h1>
+    <p class="lead">Sign in to start. Your chats stay on this phone.</p>
+    <div class="providers">
+      <button id="with-google" class="provider" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" fill="#4285F4" d="M22.6 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h6a5.1 5.1 0 0 1-2.2 3.4v2.8h3.6c2.1-2 3.2-4.9 3.2-8.2Z"/><path class="fill" fill="#34A853" d="M12 23c3 0 5.5-1 7.4-2.7l-3.6-2.8c-1 .7-2.3 1.1-3.8 1.1-2.9 0-5.4-2-6.3-4.7H2v2.9A11 11 0 0 0 12 23Z"/><path class="fill" fill="#FBBC05" d="M5.7 13.9a6.6 6.6 0 0 1 0-4.2V6.8H2a11 11 0 0 0 0 9.9l3.7-2.8Z"/><path class="fill" fill="#EA4335" d="M12 5.4c1.6 0 3.1.6 4.2 1.7l3.2-3.2A11 11 0 0 0 2 6.8l3.7 2.9C6.6 7.3 9.1 5.4 12 5.4Z"/></svg>
+        Continue with Google
+      </button>
+      <button id="with-apple" class="provider" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9a4.8 4.8 0 0 0-3.8-2c-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9a5 5 0 0 0-4.2 2.6c-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5a10 10 0 0 0 1.4-2.9 4.4 4.4 0 0 1-2.6-4.1ZM13.8 5c.7-.9 1.2-2 1-3.2-1 0-2.2.7-3 1.5-.6.7-1.2 1.9-1 3.1 1.1.1 2.3-.6 3-1.4Z"/></svg>
+        Continue with Apple
+      </button>
+    </div>
+    <div class="or" id="or"><span>or with your email</span></div>
+    <form id="email-form" class="email-form">
+      <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>
+      <button class="main-button" type="submit">Email me a code</button>
+    </form>
+    <form id="code-form" class="email-form" hidden>
+      <p class="hint" id="code-hint"></p>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="The code from the email">
+      <button class="main-button" type="submit">Sign in</button>
+      <button id="code-back" class="plain center" type="button">Use another email</button>
+    </form>
+    <p class="hint">By continuing you accept the <a href="terms.html">terms</a> and the <a href="privacy.html">privacy policy</a>.</p>
+  </div>
+</section>
+
+<!-- First time: choose and download KOVA's brain -->
+<section id="setup" class="screen" hidden>
+  <div class="setup-box">
+    <h1>KOVA</h1>
+    <p class="lead" id="setup-lead">KOVA's brain lives inside your phone. Download it once, and KOVA works anywhere, even without the internet.</p>
+    <div id="sizes" class="sizes" role="radiogroup" aria-label="KOVA's brain"></div>
+    <p class="hint" id="setup-hint">The download is big: use Wi-Fi, and keep this screen open until it finishes.</p>
+    <button id="download" class="main-button" type="button">Download KOVA</button>
+    <div id="progress" class="progress" hidden><div class="bar"><i></i></div><p></p></div>
+    <button id="back" class="plain center" type="button" hidden>Keep the brain I have</button>
+  </div>
+</section>
+
+<!-- When the phone can't run it -->
+<section id="cannot" class="screen" hidden>
+  <div class="setup-box">
+    <h1>KOVA</h1>
+    <p class="lead">This browser can't run KOVA's brain yet. It needs WebGPU.</p>
+    <ul class="needs">
+      <li><b>Android:</b> open this page in Chrome (version 121 or newer) on Android 12 or newer.</li>
+      <li><b>iPhone and iPad:</b> update to iOS 26 or newer and open this page in Safari.</li>
+    </ul>
+    <p class="hint" id="cannot-detail"></p>
+  </div>
+</section>
+
+<!-- The chat -->
+<section id="app" hidden>
+  <header class="top">
+    <button id="menu" class="icon" type="button" aria-label="Chats and settings">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h11"/></svg>
+    </button>
+    <div class="name">KOVA</div>
+    <button id="new" class="icon" type="button" aria-label="New chat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </header>
+
+  <main id="chat">
+    <div id="hello" class="hello">
+      <h2 id="greeting">What do you need?</h2>
+      <div class="starters" id="starters"></div>
+    </div>
+    <div id="messages"></div>
+  </main>
+
+  <footer class="compose">
+    <div id="hearing" class="hearing" hidden></div>
+    <div id="attached" class="attached" hidden></div>
+    <form id="ask" class="box">
+      <label class="icon attach" aria-label="Add a text file">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <input id="file" type="file" accept=".txt,.md,.csv,.json,.html,.py,.js,text/plain" hidden>
+      </label>
+      <textarea id="text" rows="1" placeholder="Ask KOVA anything" enterkeyhint="send" autocomplete="off"></textarea>
+      <button id="mic" class="icon" type="button" aria-label="Talk to KOVA">
+        <svg viewBox="0 0 24 24"><path class="fill" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
+      </button>
+      <button id="send" class="send" type="submit" aria-label="Send">
+        <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+      </button>
+    </form>
+  </footer>
+</section>
+
+<!-- Chats, from the left -->
+<aside id="drawer" class="drawer" hidden>
+  <div class="drawer-box">
+    <div class="name">KOVA</div>
+    <button id="drawer-new" class="main-button" type="button">New chat</button>
+    <input id="find" type="search" placeholder="Search chats" autocomplete="off">
+    <div class="label" id="chats-label">Your chats</div>
+    <nav id="chats"></nav>
+    <button id="open-settings" class="plain" type="button">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      Settings
+    </button>
+  </div>
+  <div class="shade" id="shade"></div>
+</aside>
+
+<!-- Settings -->
+<section id="settings" class="sheet" hidden>
+  <div class="sheet-top">
+    <h2>Settings</h2>
+    <button id="done" class="main-button small" type="button">Done</button>
+  </div>
+  <div class="sheet-body" id="settings-body"></div>
+</section>
+
+<!-- Premium -->
+<section id="premium" class="sheet" hidden>
+  <div class="sheet-top">
+    <h2>KOVA Premium</h2>
+    <button id="premium-close" class="icon" type="button" aria-label="Close">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div class="sheet-body">
+    <div class="lock" id="premium-lock" hidden>
+      <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+    </div>
+    <p class="lead left" id="premium-why"></p>
+    <div class="plan">
+      <div class="price" id="premium-price"></div>
+      <ul class="perks">
+        <li>Unlimited messages</li>
+        <li>The Smart brain, KOVA's best on the phone</li>
+        <li>Think more, for math, logic and hard questions</li>
+        <li>Memory between chats</li>
+      </ul>
+      <button id="buy" class="main-button" type="button">Get Premium</button>
+      <button id="restore" class="plain center" type="button">I already paid</button>
+    </div>
+    <p class="note" id="premium-small"></p>
+    <p class="note">Payments are handled by Polar. You can cancel anytime in Settings, under Account.</p>
+  </div>
+</section>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="lib/supabase.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

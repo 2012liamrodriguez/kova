@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOVA - Privacy policy</title>
+<style>
+  body { margin: 0; background: #07060F; color: #F1F0FA; font: 16px/1.6 -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 60px; }
+  h1 { font-size: 1.8rem; margin: 0 0 4px; } h2 { font-size: 1.1rem; margin: 28px 0 6px; color: #9DA8FF; }
+  p, li { color: #D9D7EA; } a { color: #9DA8FF; } small { color: #ABA8C4; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Privacy policy</h1>
+  <small>KOVA Mobile · last updated December 27, 2026</small>
+
+  <h2>Your chats stay on your phone</h2>
+  <p>KOVA's AI runs inside your phone. Your messages, KOVA's answers, the files you send and what KOVA remembers about you are kept only on your phone. They are never sent to us or to anyone else.</p>
+
+  <h2>What our server keeps</h2>
+  <ul>
+    <li>Your account: your email address, and your name if your Google or Apple account shares it.</li>
+    <li>How many messages you sent each day, to count the free messages. Never what they say. We keep this for 40 days.</li>
+    <li>Whether you have Premium, and until when.</li>
+  </ul>
+  <p>This is stored with Supabase, which runs our server.</p>
+
+  <h2>Payments</h2>
+  <p>Premium is sold and charged by Polar, who acts as the seller. Polar handles your card and billing details; we never see them. Polar's own privacy policy applies to the payment.</p>
+
+  <h2>Voice</h2>
+  <p>When you use the microphone, your phone or browser turns your voice into text, usually with its own online service (for example Google or Apple). KOVA only receives the text.</p>
+
+  <h2>Deleting your data</h2>
+  <p>In Settings, under Account, "Delete my account" erases your account, your message counts and your Premium record from our server. Your chats on the phone are erased with "Delete all chats", or by removing the app.</p>
+
+  <h2>Contact</h2>
+  <p>Questions: <span id="contact">the developer of KOVA</span>.</p>
+</main>
+<script type="module">
+  import { ACCOUNTS } from "./config.js";
+  if (ACCOUNTS.contact) document.getElementById("contact").textContent = ACCOUNTS.contact;
+</script>
+</body>
+</html>
