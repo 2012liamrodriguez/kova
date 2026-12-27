@@ -12,7 +12,7 @@ const BRAINS = {
   smart: { name: "Smart", model: "Qwen3.5-4B", memory: 3.9, about: "Smarter and slower. For strong phones with 8 GB of RAM or more." },
 };
 const SETTINGS = {
-  brain: "", downloaded: "", length: "Normal", language: "Same as mine", deep: false, memory: true,
+  brain: "", downloaded: "", accepted: "", acceptedSent: "", length: "Normal", language: "Same as mine", deep: false, memory: true,
   speak: "When I talk", voice: "Español", name: "", about: "", color: "Cosmic", size: "Normal", dark: false, animations: true,
 };
 const LENGTHS = { Short: "Answer in 1 to 3 sentences, unless the user asks for more.", Normal: "", Detailed: "Give complete, detailed answers, with examples when they help." };
@@ -25,6 +25,7 @@ const STARTERS = {
   "Brainstorm ideas": "Help me brainstorm ideas. Ask me what the topic is.",
   "Help me write": "Help me write something. Ask me what it is and who it's for.",
 };
+const TERMS = "2026-12-27"; // the version of terms.html. A new date asks everybody to accept again.
 const HISTORY = 7000; // letters of the chat KOVA reads with each message (its memory holds about 4000 words)
 const FILE_ROOM = 5000; // letters of a text file you send
 const MOST_FACTS = 40;
@@ -220,6 +221,36 @@ function trouble(error) {
   return `KOVA couldn't start: ${text.slice(0, 160)}`;
 }
 
+// ---------------------------------------------------------------- accepting the terms
+
+const agreed = () => settings.accepted === TERMS;
+
+function showAgreement() {
+  for (const box of document.querySelectorAll(".agree-box")) box.checked = agreed();
+  document.body.classList.toggle("waiting-terms", !agreed());
+}
+
+document.addEventListener("change", (event) => {
+  if (!event.target.classList.contains("agree-box")) return;
+  settings.accepted = event.target.checked ? TERMS : "";
+  saveSettings();
+  showAgreement();
+});
+
+// True (and a little shake) when the terms still need to be accepted
+function needsAgreement(screen) {
+  if (agreed()) return false;
+  const box = $(screen).querySelector(".agree");
+  if (box) {
+    box.classList.remove("missing");
+    void box.offsetWidth; // so the shake plays again
+    box.classList.add("missing");
+    box.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  toast("First, accept the Terms and the Privacy Policy.");
+  return true;
+}
+
 // ---------------------------------------------------------------- the screens
 
 function show(screen) {
@@ -256,6 +287,8 @@ function showSetup(note = "") {
   $("download").textContent = settings.downloaded ? "Download this brain" : "Download KOVA";
   $("progress").hidden = true;
   $("back").hidden = !(settings.downloaded && engine);
+  $("setup-agree").hidden = agreed();
+  showAgreement();
 }
 
 $("back").addEventListener("click", () => {
@@ -273,6 +306,7 @@ $("sizes").addEventListener("click", (event) => {
 });
 
 $("download").addEventListener("click", async () => {
+  if (needsAgreement("setup")) return;
   const button = $("download");
   button.disabled = true;
   button.textContent = "Downloading...";
@@ -922,11 +956,13 @@ function showSignIn(note = "") {
   $("email-form").hidden = !account.options.email;
   $("or").hidden = !account.options.email || !(account.options.google || account.options.apple);
   $("code-form").hidden = true;
+  showAgreement();
   if (note) toast(note, 6);
 }
 
 for (const [button, provider] of [["with-google", "google"], ["with-apple", "apple"]]) {
   $(button).onclick = async () => {
+    if (needsAgreement("signin")) return;
     try { await account.signIn(provider); } catch (error) { toast(`Couldn't sign in: ${error.message}`, 6); }
   };
 }
@@ -934,6 +970,7 @@ for (const [button, provider] of [["with-google", "google"], ["with-apple", "app
 let codeEmail = "";
 $("email-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (needsAgreement("signin")) return;
   codeEmail = $("email").value.trim();
   const button = $("email-form").querySelector("button");
   button.disabled = true;
@@ -1087,6 +1124,9 @@ async function proceed() {
       showSignIn();
       return;
     }
+    if (agreed() && settings.acceptedSent !== TERMS) {
+      account.rememberTerms(TERMS).then(() => { settings.acceptedSent = TERMS; saveSettings(); }).catch(() => {});
+    }
     const thanks = new URLSearchParams(location.search).get("premium") === "thanks"; // back from paying
     if (thanks) history.replaceState(null, "", location.pathname);
     const checked = thanks ? account.refresh() : account.status();
@@ -1101,7 +1141,7 @@ async function proceed() {
     $("cannot-detail").textContent = gpu.reason || "";
     return;
   }
-  if (!settings.downloaded || !BRAINS[settings.brain] || settings.downloaded !== modelId(settings.brain)) {
+  if (!agreed() || !settings.downloaded || !BRAINS[settings.brain] || settings.downloaded !== modelId(settings.brain)) {
     showSetup();
     return;
   }

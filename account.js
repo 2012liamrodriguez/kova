@@ -65,6 +65,13 @@ export async function checkCode(email, code) {
   if (error) throw error;
 }
 
+// Keeps, with your account, which terms you accepted and when
+export async function rememberTerms(version) {
+  if (!client) return;
+  const { error } = await client.auth.updateUser({ data: { terms_accepted: version, terms_accepted_at: new Date().toISOString() } });
+  if (error) throw error;
+}
+
 export async function signOut() {
   try { localStorage.removeItem(CACHE); } catch (error) { /* fine */ }
   if (client) await client.auth.signOut();
