@@ -23,8 +23,8 @@ const ONLINE_NOTE = "KOVA's brain can't run on this phone's graphics chip. Use t
   "and there's nothing to download. It needs the internet.";
 const SETTINGS = {
   brain: "", downloaded: "", accepted: "", acceptedSent: "", length: "Normal", language: "Same as mine", deep: false, memory: true,
-  speak: "When I talk", voice: "Español", name: "", about: "", color: "Cosmic", size: "Normal", dark: false, animations: true,
-  internet: true, pictures: true, actions: true, safe: false,
+  speak: "When I talk", voice: "Español", name: "", about: "", color: "Cosmic", size: "Normal", dark: true, animations: true,
+  internet: true, pictures: true, actions: true, safe: true, // new people start with Dark mode and Safe mode on
 };
 const SAFE_NOTE = "Your phone's graphics chip had trouble with the fast version of KOVA's brain. Download the safe version: it uses " +
   "32-bit math, so it's a little bigger and slower, but it works on more phones. Your chats stay.";
