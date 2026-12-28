@@ -208,7 +208,7 @@
   };
 
   const resize = () => {
-    const px = Math.min(devicePixelRatio || 1, SMALL ? 1.5 : 1.75);
+    const px = Math.min(devicePixelRatio || 1, 3); // the screen's full sharpness (phones are often 2.5x to 3.5x)
     canvas.width = Math.round(innerWidth * px); canvas.height = Math.round(innerHeight * px);
     gl.viewport(0, 0, canvas.width, canvas.height); gl.uniform1f(U.px, px); gl.uniform2f(U.res, innerWidth, innerHeight);
   };

@@ -31,6 +31,13 @@ const CLOUDFLARE = Deno.env.get("CLOUDFLARE_API") ?? "https://api.cloudflare.com
 const BRAINS = (Deno.env.get("KOVA_BRAIN_MODELS") ?? "@cf/google/gemma-4-26b-a4b-it,@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b")
   .split(",").map((name) => name.trim()).filter(Boolean);
 const GONE = /deprecat|not found|no such model|unknown model|5028|5007|invalid model/i;
+// Cloudflare's free part for today is used up (3036, and 4006 in older answers): only then is it "full for today"
+const DAILY = /3036|4006|neurons|daily free allocation/i;
+// Too many at once (971 throttling, 3040 no free capacity, or any other 429): it works again in a moment
+const BUSY = /971|3040|throttl|capacity|too many|rate.?limit/i;
+const isDaily = (status: number, said: string) => DAILY.test(said);
+const isBusy = (status: number, said: string) => !DAILY.test(said) && (status === 429 || BUSY.test(said));
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -61,8 +68,8 @@ async function makePicture(prompt: string) {
   const image = data?.result?.image ?? data?.image;
   if (reply.ok && typeof image === "string" && image.length > 100) return { image };
   const said = JSON.stringify(data?.errors ?? data).slice(0, 300);
-  const full = reply.status === 429 || /allocation|limit|quota|neurons|4006/i.test(said);
-  return { problem: full ? "full" : `the picture maker answered ${reply.status}: ${said}` };
+  if (isDaily(reply.status, said)) return { problem: "full" };
+  return { problem: isBusy(reply.status, said) ? "busy" : `the picture maker answered ${reply.status}: ${said}` };
 }
 
 // What the app may send to the Online brain: only these, and not too much
@@ -137,20 +144,28 @@ async function handle(request: Request): Promise<Response> {
     }
     let reply: Response | null = null;
     let said = "";
-    for (const model of BRAINS) {
-      reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/v1/chat/completions`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ ...chat, model }),
-      });
-      if (reply.ok && reply.body) break;
-      said = (await reply.text().catch(() => "")).slice(0, 400);
-      console.error(`Online brain ${model} answered ${reply.status}: ${said}`);
-      if (!GONE.test(said)) break; // a real problem, not a retired model: don't try the others
+    // Each brain gets up to 3 tries when Cloudflare is only busy (it asks to wait a little), then the next brain
+    brains: for (const model of BRAINS) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt) await wait(attempt * 1500);
+        reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/v1/chat/completions`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ ...chat, model }),
+        });
+        if (reply.ok && reply.body) break brains;
+        said = (await reply.text().catch(() => "")).slice(0, 400);
+        console.error(`Online brain ${model} answered ${reply.status} (try ${attempt + 1}): ${said}`);
+        if (!isBusy(reply.status, said)) break;
+      }
+      if (isBusy(reply!.status, said) || GONE.test(said)) continue; // busy or retired: try the next brain
+      break; // a real problem (or today's free part is used up): the others won't work either
     }
     if (!reply || !reply.ok || !reply.body) {
-      const full = reply?.status === 429 || /allocation|neurons|4006/i.test(said);
-      return answer({ error: full ? "The Online brain is full for today. It comes back tomorrow" : `The Online brain had a problem (${reply?.status}). Try again in a moment`, full }, 502);
+      const status = reply?.status ?? 0;
+      if (isDaily(status, said)) return answer({ error: "The Online brain is full for today. It comes back tomorrow", full: true }, 502);
+      if (isBusy(status, said)) return answer({ error: "The Online brain is very busy right now. Send your message again in a minute", busy: true }, 503);
+      return answer({ error: `The Online brain had a problem (${status}). Try again in a moment` }, 502);
     }
     // The answer goes to the phone while Cloudflare writes it, word by word
     return new Response(reply.body, {
@@ -207,3 +222,4 @@ async function handle(request: Request): Promise<Response> {
   if (error) return answer({ error: error.message }, 500);
   return answer({ premium: active, until });
 }
+

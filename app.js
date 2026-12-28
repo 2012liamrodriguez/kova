@@ -603,6 +603,24 @@ function nameFrom(text) {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+// A short name that sums up the chat (2 to 5 words), made by KOVA after its first answer.
+// Until it's ready, or if it doesn't work, the chat keeps the first words of your message as its name.
+async function nameChat(which, asked, answered) {
+  if (which.titled || !asked) return;
+  which.titled = true;
+  const words = await quick([
+    { role: "system", content: "You give chats a name. Reply with only a short title of 2 to 5 words that sums up what the chat is about, " +
+      "in the same language the user wrote in. No quotes, no period at the end, no emoji." },
+    { role: "user", content: `User: ${asked.slice(0, 600)}\nAssistant: ${answered.slice(0, 600)}\n\nTitle:` },
+  ], 40);
+  const name = (words.split("\n").find((line) => line.trim()) || "")
+    .replace(/^\s*(title|t[ií]tulo)\s*:\s*/i, "").replace(/^["'*#\s]+|["'*.\s]+$/g, "").slice(0, 40).trim();
+  if (name.length < 2) return;
+  which.name = name.charAt(0).toUpperCase() + name.slice(1);
+  await keep("chats", which);
+  renderChats();
+}
+
 function systemPrompt() {
   const where = BRAINS[settings.brain] && BRAINS[settings.brain].online
     ? SYSTEM.replace("You run inside the user's phone.", "You run on KOVA's server and answer on the user's phone.") : SYSTEM;
@@ -927,6 +945,10 @@ async function send(text, how = {}) {
     scrollDown();
     if (settings.speak === "Always" || (settings.speak === "When I talk" && spoke)) speak(reply.content);
     if (account.isPremium() && !reply.action) learning = learn(system, history, reply.content, text).catch(() => {});
+    if (!before.length) { // the first answer of a new chat: KOVA gives the chat a short name, like on the PC
+      const named = chat;
+      learning = learning.then(() => nameChat(named, text || (file && file.name) || "", reply.content || "a picture")).catch(() => {});
+    }
     account.useMessage().then(leftToday).catch(() => {}); // counted now, because KOVA answered
   } else {
     if (live) live.remove();
@@ -1339,7 +1361,9 @@ $("restore").onclick = async () => {
 function leftToday(state) {
   if (!account.accountsOn || state.premium) return;
   const left = state.limit - state.used;
-  if (left <= 3) toast(left > 0 ? `${left} free message${left === 1 ? "" : "s"} left today` : "That was your last free message today", 4);
+  // Only twice a day: when 3 are left, and after the last one (Settings always shows how many are left)
+  if (left === 3) toast("3 free messages left today", 4);
+  else if (left === 0) toast("That was your last free message today", 4);
 }
 
 function afterPlanChange() {
