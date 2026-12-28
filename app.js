@@ -479,6 +479,7 @@ $("download").addEventListener("click", async () => {
       try { (await webllm()).deleteModelAllInfoInCache(old); } catch (error) { /* it stays, no harm */ }
     }
     openApp();
+    nameOldChats();
     toast(BRAINS[chosen].online ? "KOVA is ready. Its Online brain answers from the internet." : "KOVA is ready. It works without the internet now.");
   } catch (error) {
     showSetup(trouble(error));
@@ -647,6 +648,7 @@ function cleanName(words) {
 // or the first answer failed), it tries again after the next answer, and when you open your chats.
 const NAME_TRIES = 2; // tries per chat each time KOVA is opened
 const nameTries = new Map();
+const naming = new Set(); // chats being named now (or waiting their turn), so each one is asked only once
 async function nameChat(which) {
   const pair = firstPair(which);
   if (!pair || !engine || hasKovaName(which) || (nameTries.get(which.id) || 0) >= NAME_TRIES) return;
@@ -677,12 +679,13 @@ async function nameChat(which) {
 let namedOld = 0;
 function nameOldChats() {
   if (!ready || !engine || busy || namedOld >= 6) return;
-  const waiting = chats.filter((each) => firstPair(each) && !hasKovaName(each) && (nameTries.get(each.id) || 0) < NAME_TRIES)
+  const waiting = chats.filter((each) => firstPair(each) && !hasKovaName(each) && !naming.has(each.id) && (nameTries.get(each.id) || 0) < NAME_TRIES)
     .sort((a, b) => b.updated - a.updated).slice(0, engine.online ? 3 : 1);
   for (const each of waiting) {
     namedOld += 1;
-    if (engine.online) nameChat(each).catch(() => {});
-    else learning = learning.then(() => nameChat(each)).catch(() => {});
+    naming.add(each.id);
+    const work = engine.online ? nameChat(each).catch(() => {}) : (learning = learning.then(() => nameChat(each)).catch(() => {}));
+    work.finally(() => naming.delete(each.id));
   }
 }
 
@@ -1013,10 +1016,12 @@ async function send(text, how = {}) {
     scrollDown();
     if (settings.speak === "Always" || (settings.speak === "When I talk" && spoke)) speak(reply.content);
     if (account.isPremium() && !reply.action) learning = learn(system, history, reply.content, text).catch(() => {});
-    if (!hasKovaName(chat)) { // KOVA gives the chat a short name, like on the PC (also when the first answer had failed)
+    if (!hasKovaName(chat) && !naming.has(chat.id)) { // KOVA gives the chat a short name, like on the PC (also when the first answer had failed)
       const named = chat;
-      learning = learning.then(() => nameChat(named)).catch(() => {});
+      naming.add(named.id);
+      learning = learning.then(() => nameChat(named)).finally(() => naming.delete(named.id)).catch(() => {});
     }
+    nameOldChats(); // and older chats that still need one (if you opened the list while KOVA was answering)
     account.useMessage().then(leftToday).catch(() => {}); // counted now, because KOVA answered
   } else {
     if (live) live.remove();
@@ -1720,6 +1725,7 @@ async function proceed() {
     await waking;
     ready = true;
     hearing("", 0);
+    nameOldChats(); // chats that still need a name from KOVA get one, without opening the list
   } catch (error) {
     hearing("", 0);
     showSetup(trouble(error));
