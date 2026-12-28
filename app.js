@@ -20,8 +20,10 @@ const BRAINS = {
 const SETTINGS = {
   brain: "", downloaded: "", accepted: "", acceptedSent: "", length: "Normal", language: "Same as mine", deep: false, memory: true,
   speak: "When I talk", voice: "Español", name: "", about: "", color: "Cosmic", size: "Normal", dark: false, animations: true,
-  internet: true, pictures: true, actions: true,
+  internet: true, pictures: true, actions: true, safe: false,
 };
+const SAFE_NOTE = "Your phone's graphics chip had trouble with the fast version of KOVA's brain. Download the safe version: it uses " +
+  "32-bit math, so it's a little bigger and slower, but it works on more phones. Your chats stay.";
 const LENGTHS = { Short: "Answer in 1 to 3 sentences, unless the user asks for more.", Normal: "", Detailed: "Give complete, detailed answers, with examples when they help." };
 const LANGUAGES = { "Same as mine": "", English: "Always answer in English.", "Español": "Always answer in Spanish." };
 const VOICES = { "Español": "es-MX", English: "en-US" };
@@ -224,13 +226,16 @@ async function checkGpu() {
   try {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) return { ok: false, reason: "The browser found no graphics chip it can use." };
-    return { ok: true, f16: adapter.features.has("shader-f16") };
+    const info = adapter.info || {};
+    return { ok: true, f16: adapter.features.has("shader-f16"), info: [info.vendor, info.architecture, info.description].filter(Boolean).join(" · ") };
   } catch (error) {
     return { ok: false, reason: String(error) };
   }
 }
 
-const modelId = (brain) => `${BRAINS[brain].model}-${gpu.f16 ? "q4f16_1" : "q4f32_1"}-MLC`; // f32 for phones without 16-bit math
+// 16-bit math is faster; the safe version (32-bit) is for phones without it, or whose graphics chip has trouble with it
+const modelId = (brain) => `${BRAINS[brain].model}-${gpu.f16 && !settings.safe ? "q4f16_1" : "q4f32_1"}-MLC`;
+let lastProblem = "";
 
 function recommended() {
   const ram = navigator.deviceMemory; // Android only; iPhones don't say
@@ -395,6 +400,7 @@ function showSetup(note = "") {
 }
 
 $("back").addEventListener("click", () => {
+  if (settings.downloaded !== modelId(settings.brain)) { settings.safe = !settings.safe; saveSettings(); } // keeps the version you have
   chosen = settings.brain;
   ready = true;
   openApp();
@@ -899,7 +905,18 @@ async function send(text, how = {}) {
   } else {
     if (live) live.remove();
     if (text && !$("text").value) $("text").value = text; // your message stays, to send again
-    if (!ready) showSetup(trouble(problem)); // the brain couldn't start again: back to choosing it
+    const stopped = problem && GPU_TROUBLE.test(String(problem.message || problem));
+    if (stopped) lastProblem = String(problem.message || problem).slice(0, 200);
+    if (stopped && gpu.f16 && !settings.safe) { // the graphics chip stopped twice: try the safe version of the brain
+      settings.safe = true;
+      saveSettings();
+      try { brainWorker && brainWorker.terminate(); } catch (error) { /* already gone */ }
+      brainWorker = null;
+      engine = null;
+      chosen = settings.brain;
+      ready = false;
+      showSetup(SAFE_NOTE);
+    } else if (!ready) showSetup(trouble(problem)); // the brain couldn't start again: back to choosing it
     else toast(problem ? trouble(problem, false) : "KOVA gave no answer. Send your message again.", 8);
   }
 }
@@ -1071,6 +1088,8 @@ async function renderSettings() {
     <div class="choice" data-brain-choice>${Object.entries(BRAINS).map(([key, each]) =>
       `<button type="button" data-brain="${key}" aria-pressed="${key === settings.brain}" class="${needsPremium(key) ? "locked" : ""}">${each.name}${needsPremium(key) ? " 🔒" : ""}</button>`).join("")}</div>
     <p class="note">Changing it downloads the new brain and deletes the old one.</p>
+    ${toggle("safe", "Safe mode", "The brain uses 32-bit math: a little slower, but it works on more phones. Changing it downloads the brain again.")}
+    <p class="note">Graphics chip: ${escape(gpu.info || "unknown")} · 16-bit math: ${gpu.f16 ? "yes" : "no"}${lastProblem ? `<br>Last problem: ${escape(lastProblem)}` : ""}</p>
 
     <div class="part">Answers</div>
     ${pick("length", "Answer length", Object.keys(LENGTHS))}
@@ -1165,6 +1184,14 @@ $("settings-body").addEventListener("click", async (event) => {
     settings[group.dataset.pick] = target.dataset.value;
     for (const each of group.children) each.setAttribute("aria-pressed", each === target);
     saveSettings();
+  } else if (target.dataset.toggle === "safe") {
+    if (busy) return toast("Wait until KOVA finishes its answer.");
+    settings.safe = !settings.safe;
+    saveSettings();
+    $("settings").hidden = true;
+    chosen = settings.brain;
+    ready = false;
+    showSetup(settings.safe ? SAFE_NOTE : "Download the fast version of KOVA's brain (16-bit math)?");
   } else if (target.dataset.toggle) {
     settings[target.dataset.toggle] = !settings[target.dataset.toggle];
     target.setAttribute("aria-checked", settings[target.dataset.toggle]);
