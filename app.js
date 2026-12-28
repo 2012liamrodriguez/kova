@@ -628,19 +628,16 @@ function firstPair(which) {
   return words ? [words, answered ? answered.content || "a picture" : ""] : null;
 }
 
-// Did KOVA already give this chat its short name? Older chats were marked "titled" even when naming failed:
-// those still show the first words of your message, so they get another try.
-function hasKovaName(which) {
-  if (which.named) return true;
-  if (!which.titled) return false;
-  const asked = which.messages.find((message) => message.role === "user");
-  return !asked || !asked.content || which.name !== nameFrom(asked.content);
-}
+// Did KOVA already give this chat its short name? Older chats ("titled") get a new one once: some kept the first words
+// of your message because naming failed, and others got a name in the wrong language or about a detail of the answer.
+const hasKovaName = (which) => !!which.named;
+
+const NOT_ENGLISH = /[ñ¿¡áéíóú]|\b(por|para|del|una|un|que|los|las|el|con|sobre|de)\b/i;
 
 // KOVA's words, cleaned into a chat name: one line, no "Title:", no quotes, no period, at most 40 letters
 function cleanName(words) {
   let name = (words.split("\n").find((line) => line.trim()) || "")
-    .replace(/^\s*(chat\s*)?(title|name|t[ií]tulo|nombre)\s*:\s*/i, "").replace(/^["'“”*#\s]+|["'“”*.\s]+$/g, "").trim();
+    .replace(/^.*?(->|→)\s*/, "").replace(/^\s*(chat\s*)?(title|name|t[ií]tulo|nombre)\s*:\s*/i, "").replace(/^["'“”*#\s]+|["'“”*.\s]+$/g, "").trim();
   if (name.length > 40) name = name.slice(0, 41).replace(/\s+\S*$/, "").slice(0, 40).trim(); // cut between words
   return name.length < 2 ? "" : name.charAt(0).toUpperCase() + name.slice(1);
 }
@@ -655,13 +652,20 @@ async function nameChat(which) {
   if (!pair || !engine || hasKovaName(which) || (nameTries.get(which.id) || 0) >= NAME_TRIES) return;
   nameTries.set(which.id, (nameTries.get(which.id) || 0) + 1);
   const [asked, answered] = pair;
+  const spanish = inSpanish(asked); // the name is in the language you wrote in (or the one chosen in Settings), never a guess
   const words = await quick([
-    { role: "system", content: "You give chats a name. Reply with only a short title of 2 to 5 words that sums up what the chat is about, " +
-      "in the same language the user wrote in. No quotes, no period at the end, no emoji." },
-    { role: "user", content: `User: ${asked.slice(0, 600)}` + (answered ? `\nAssistant: ${answered.slice(0, 600)}` : "") + "\n\nTitle:" },
+    { role: "system", content: "You name chats. Reply with only a title of 2 to 5 words. " +
+      `The title must be in ${spanish ? "Spanish" : "English"}. ` +
+      "Name what the user asked for or is talking about, not a detail, name or story from the assistant's answer. " +
+      "No quotes, no period at the end, no emoji.\n" +
+      (spanish ? "Examples: \"cuéntame algo\" -> Dato curioso; \"ayúdame con mi tarea de mate\" -> Tarea de matemáticas"
+        : "Examples: \"tell me something\" -> Random fun fact; \"help me with my math homework\" -> Math homework help") },
+    { role: "user", content: `The user wrote: ${asked.slice(0, 600)}` +
+      (answered ? `\n(The assistant answered, only for context: ${answered.slice(0, 300)})` : "") + "\n\nTitle:" },
   ], 60);
   const name = cleanName(words);
   if (!name || hasKovaName(which)) return;
+  if (!spanish && NOT_ENGLISH.test(name)) return; // came out in Spanish for an English chat: keep the first words instead
   which.name = name;
   which.named = which.titled = true;
   await keep("chats", which);
