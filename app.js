@@ -266,8 +266,42 @@ async function load(brain, progress) {
     await engine.reload(id);
     return;
   }
-  const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-  engine = await web.CreateWebWorkerMLCEngine(worker, id, { initProgressCallback: progress });
+  brainWorker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  engine = await web.CreateWebWorkerMLCEngine(brainWorker, id, { initProgressCallback: progress });
+}
+
+// When the phone's graphics chip stops (low memory, or the app went to the background),
+// WebGPU throws errors like these. KOVA then starts its brain again and tries once more.
+const GPU_TROUBLE = /mapAsync|GPUBuffer|device (was )?lost|Device lost|Instance reference|dispose|AbortError|OperationError|GPU (out of memory|connection)/i;
+let brainWorker = null;
+let label = () => {}; // what the "Thinking" line says during the message being answered
+
+async function restartBrain() {
+  ready = false;
+  label("KOVA's brain stopped. Restarting it...");
+  setState("thinking");
+  if (window.KOVA_TEST_ENGINE) {
+    await engine.reload(modelId(settings.brain));
+  } else {
+    try { brainWorker && brainWorker.terminate(); } catch (error) { /* already gone */ }
+    brainWorker = null;
+    engine = null;
+    await load(settings.brain, (report) => label(progressText(report).text));
+  }
+  ready = true;
+  restarts += 1;
+}
+let restarts = 0;
+
+// Runs brain work; if the graphics chip stopped, restarts the brain and runs it once more
+async function withBrain(work) {
+  try {
+    return await work();
+  } catch (error) {
+    if (!GPU_TROUBLE.test(String((error && error.message) || error))) throw error;
+    await restartBrain();
+    return work();
+  }
 }
 
 function progressText(report) {
@@ -278,12 +312,16 @@ function progressText(report) {
   return { percent, text: percent >= 100 ? "Almost ready..." : `Getting ready (${percent}%)` };
 }
 
-function trouble(error) {
+function trouble(error, starting = true) {
   const text = String(error && error.message || error);
+  if (GPU_TROUBLE.test(text)) {
+    return "The phone's graphics chip stopped KOVA again. It may need more free memory: close other apps, keep KOVA open while it answers, " +
+      (settings.brain === "fast" ? "and try again." : "or switch to the Fast brain in Settings.");
+  }
   if (/memory|OOM|allocate|device (was )?lost|too large/i.test(text)) return "This phone ran out of memory for this brain. Choose a smaller one (Fast).";
   if (/network|fetch|Failed to fetch|load failed/i.test(text)) return "The download stopped. Check the internet and try again: it continues where it stopped.";
   if (/quota|storage/i.test(text)) return "The phone is out of space. Free some space and try again.";
-  return `KOVA couldn't start: ${text.slice(0, 160)}`;
+  return starting ? `KOVA couldn't start: ${text.slice(0, 160)}` : `KOVA had a problem answering: ${text.slice(0, 160)}`;
 }
 
 // ---------------------------------------------------------------- accepting the terms
@@ -593,7 +631,7 @@ let spoke = false;
 
 // One quick, short answer from the brain, for choosing and preparing (not shown)
 async function quick(messages, most) {
-  const reply = await engine.chat.completions.create({ messages, temperature: 0, max_tokens: most, extra_body: { enable_thinking: false } });
+  const reply = await withBrain(() => engine.chat.completions.create({ messages, temperature: 0, max_tokens: most, extra_body: { enable_thinking: false } }));
   return visible((reply.choices[0] && reply.choices[0].message && reply.choices[0].message.content) || "").trim();
 }
 
@@ -708,6 +746,22 @@ async function phoneAction(words, label) {
 
 // Writes the answer on the screen while the brain makes it
 async function stream(messages, deep, reply, thinking) {
+  for (let attempt = 0; ; attempt += 1) {
+    let live = null;
+    try {
+      return await streamOnce(messages, deep, reply, thinking, (shown) => (live = shown));
+    } catch (error) {
+      if (live) live.remove();
+      reply.content = "";
+      if (attempt > 0 || !GPU_TROUBLE.test(String((error && error.message) || error))) throw error;
+      if (!thinking.isConnected) $("messages").appendChild(thinking); // the "Thinking" line comes back while it restarts
+      await restartBrain();
+      label("Thinking");
+    }
+  }
+}
+
+async function streamOnce(messages, deep, reply, thinking, showing) {
   let live = null, raw = "", painted = 0;
   const answer = await engine.chat.completions.create({ messages, stream: true, ...options(deep) });
   for await (const piece of answer) {
@@ -720,6 +774,7 @@ async function stream(messages, deep, reply, thinking) {
       setState("writing");
       live = bubble(reply, true);
       $("messages").appendChild(live);
+      showing(live);
     }
     if (Date.now() - painted > 60) {
       painted = Date.now();
@@ -780,7 +835,7 @@ async function send(text, how = {}) {
   thinking.className = "thinking";
   const deep = settings.deep && account.isPremium();
   thinking.innerHTML = `<div class="bars"><i></i><i></i><i></i><i></i></div><span>${deep ? "Thinking deeply" : "Thinking"}</span>`;
-  const label = (words) => { thinking.querySelector("span").textContent = words; };
+  label = (words) => { thinking.querySelector("span").textContent = words; };
   $("messages").appendChild(thinking);
   scrollDown();
 
@@ -843,7 +898,9 @@ async function send(text, how = {}) {
     leftToday(allowed);
   } else {
     if (live) live.remove();
-    toast(problem ? trouble(problem) : "KOVA gave no answer. Send your message again.", 6);
+    if (text && !$("text").value) $("text").value = text; // your message stays, to send again
+    if (!ready) showSetup(trouble(problem)); // the brain couldn't start again: back to choosing it
+    else toast(problem ? trouble(problem, false) : "KOVA gave no answer. Send your message again.", 8);
   }
 }
 
