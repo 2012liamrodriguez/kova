@@ -4,13 +4,14 @@
 //   manage   -> Polar's page to cancel or change the payment card
 //   delete   -> erases this person's account
 //   draw     -> makes a picture with Cloudflare's free picture maker (FLUX.1 schnell)
-//   chat     -> the Online brain: answers with Cloudflare's Qwen3 30B, for phones that can't run KOVA's brain inside
+//   chat     -> the Online brain: answers with a model on Cloudflare (Gemma 4), for phones that can't run KOVA's brain inside
 // Secrets it needs (Supabase > Edge Functions > Secrets):
 //   POLAR_ACCESS_TOKEN  an Organization Access Token from Polar (Settings > Developers)
 //   POLAR_PRODUCT_ID    the ID of the "KOVA Premium" product in Polar
 //   POLAR_SERVER        "sandbox" while testing, "production" when it's real
 //   CLOUDFLARE_ACCOUNT_ID  your Cloudflare account ID (for pictures)
-//   CLOUDFLARE_API_TOKEN   a Cloudflare API token with "Workers AI" permission (for pictures)
+//   CLOUDFLARE_API_TOKEN   a Cloudflare API token with "Workers AI" permission (for pictures and the Online brain)
+//   KOVA_BRAIN_MODELS      optional: Cloudflare models for the Online brain, best first, separated by commas
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SUPABASE = Deno.env.get("SUPABASE_URL")!;
@@ -25,7 +26,11 @@ const CLOUDFLARE_ACCOUNT = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") ?? "";
 const CLOUDFLARE_TOKEN = Deno.env.get("CLOUDFLARE_API_TOKEN") ?? "";
 const CLOUDFLARE = Deno.env.get("CLOUDFLARE_API") ?? "https://api.cloudflare.com/client/v4"; // another address only for tests
 
-const BRAIN = "@cf/qwen/qwen3-30b-a3b-fp8"; // fast and cheap: about 600 answers a day fit in Cloudflare's free part
+// The Online brain, best first. When Cloudflare retires a model, KOVA goes on with the next one by itself.
+// Gemma 4 (26B, 4B active) is fast, cheap and very good in Spanish: about 450 answers a day fit in Cloudflare's free part.
+const BRAINS = (Deno.env.get("KOVA_BRAIN_MODELS") ?? "@cf/google/gemma-4-26b-a4b-it,@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b")
+  .split(",").map((name) => name.trim()).filter(Boolean);
+const GONE = /deprecat|not found|no such model|unknown model|5028|5007|invalid model/i;
 
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -76,7 +81,7 @@ function cleanChat(body: Record<string, unknown>) {
   const number = (value: unknown, low: number, high: number, usual: number) =>
     typeof value === "number" && isFinite(value) ? Math.min(high, Math.max(low, value)) : usual;
   return {
-    model: BRAIN, messages: kept, stream: body.stream === true,
+    messages: kept, stream: body.stream === true,
     max_tokens: Math.round(number(body.max_tokens, 1, 1600, 900)),
     temperature: number(body.temperature, 0, 1.5, 0.7), top_p: number(body.top_p, 0.05, 1, 0.8),
   };
@@ -130,14 +135,22 @@ async function handle(request: Request): Promise<Response> {
     if (!counted.allowed) {
       return answer({ error: counted.why === "messages" ? "No free messages left today" : "The Online brain is resting until tomorrow", limit: counted.why }, 429);
     }
-    const reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/v1/chat/completions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
-      body: JSON.stringify(chat),
-    });
-    if (!reply.ok || !reply.body) {
-      const said = (await reply.text().catch(() => "")).slice(0, 300);
-      return answer({ error: `The Online brain answered ${reply.status}: ${said}`, full: reply.status === 429 }, 502);
+    let reply: Response | null = null;
+    let said = "";
+    for (const model of BRAINS) {
+      reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/v1/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...chat, model }),
+      });
+      if (reply.ok && reply.body) break;
+      said = (await reply.text().catch(() => "")).slice(0, 400);
+      console.error(`Online brain ${model} answered ${reply.status}: ${said}`);
+      if (!GONE.test(said)) break; // a real problem, not a retired model: don't try the others
+    }
+    if (!reply || !reply.ok || !reply.body) {
+      const full = reply?.status === 429 || /allocation|neurons|4006/i.test(said);
+      return answer({ error: full ? "The Online brain is full for today. It comes back tomorrow" : `The Online brain had a problem (${reply?.status}). Try again in a moment`, full }, 502);
     }
     // The answer goes to the phone while Cloudflare writes it, word by word
     return new Response(reply.body, {

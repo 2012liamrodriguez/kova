@@ -159,16 +159,8 @@ const ask = (action) => callServer({ action, back: appUrl() });
 
 // ---------------------------------------------------------------- the Online brain
 
-// Qwen 3 thinks before answering unless it reads /no_think
-function forOnline(request) {
-  const thinking = !!(request.extra_body && request.extra_body.enable_thinking);
-  const messages = request.messages.map((message) => ({ role: message.role, content: message.content }));
-  if (!thinking) {
-    if (messages[0] && messages[0].role === "system") messages[0] = { ...messages[0], content: `${messages[0].content}\n/no_think` };
-    else messages.unshift({ role: "system", content: "/no_think" });
-  }
-  return messages;
-}
+// Only the words go to the Online brain
+const forOnline = (request) => request.messages.map((message) => ({ role: message.role, content: message.content }));
 
 // KOVA's brain on the internet (Cloudflare, through KOVA's server), with the same shape as the brain
 // inside the phone, so the app uses both the same way. Only for signed-in accounts.

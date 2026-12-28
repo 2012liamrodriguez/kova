@@ -16,7 +16,7 @@ const BRAINS = {
   fast: { name: "Fast", model: "Qwen3.5-0.8B", memory: 1.6, about: "For phones with little memory. Quick, but makes more mistakes." },
   normal: { name: "Normal", model: "Qwen3.5-2B", memory: 2.2, about: "The best for most phones." },
   smart: { name: "Smart", model: "Qwen3.5-4B", memory: 3.9, about: "Smarter and slower. For strong phones with 8 GB of RAM or more." },
-  online: { name: "Online", model: "Qwen3 30B, on the internet", memory: 0, online: true,
+  online: { name: "Online", model: "Gemma 4, on the internet", memory: 0, online: true,
     about: "KOVA's brain on the internet: the smartest and fast on any phone, with nothing to download. It needs the internet, and your messages go to KOVA's server to be answered (they aren't kept there)." },
 };
 const ONLINE_NOTE = "KOVA's brain can't run on this phone's graphics chip. Use the Online brain instead: it works on any phone, it's smarter, " +
