@@ -55,8 +55,9 @@ begin
                            'pictures', coalesce(pictures, 0), 'picture_limit', public.kova_picture_limit(premium));
 end $$;
 
--- Pictures made each day. The picture maker (Cloudflare) is free up to about 170 pictures a day
--- for the whole app, so everybody has a small daily number. Change 3 and 25 here.
+-- Pictures made each day. Free accounts get 3 a day; Premium has no limit (they are still counted).
+-- The picture maker (Cloudflare) is free up to about 170 pictures a day for the whole app.
+-- Change 3 in kova_picture_limit below.
 create table if not exists public.pictures (
   user_id uuid not null references auth.users on delete cascade,
   day date not null,
@@ -79,8 +80,9 @@ alter table public.cloud enable row level security;
 drop policy if exists "read my cloud" on public.cloud;
 create policy "read my cloud" on public.cloud for select using ((select auth.uid()) = user_id);
 
+-- Pictures a day: 3 for free accounts, and null (no limit) for Premium
 create or replace function public.kova_picture_limit(premium boolean) returns int
-language sql immutable set search_path = '' as $$ select case when premium then 25 else 3 end $$;
+language sql immutable set search_path = '' as $$ select case when premium then null else 3 end $$;
 
 -- Old days are not needed: this keeps the last 40 days
 create or replace function public.kova_forget_old_days() returns void language sql security definer set search_path = '' as $$
@@ -116,17 +118,17 @@ begin
   return json_build_object('premium', false, 'allowed', true, 'used', now_used, 'limit', free);
 end $$;
 
--- One picture, if there is one left today. Only the kova-premium function calls these.
+-- One picture, if there is one left today (always, with Premium). Only the kova-premium function calls these.
 create or replace function public.use_picture(person uuid) returns json
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   today date := (now() at time zone 'utc')::date;
-  most int := public.kova_picture_limit(public.kova_has_premium(person));
+  most int := public.kova_picture_limit(public.kova_has_premium(person));  -- null: no limit (Premium)
   now_made int;
 begin
   insert into public.pictures (user_id, day, made) values (person, today, 0) on conflict do nothing;
   update public.pictures set made = made + 1
-    where user_id = person and day = today and made < most
+    where user_id = person and day = today and (most is null or made < most)
     returning made into now_made;
   if now_made is null then
     return json_build_object('allowed', false, 'made', most, 'limit', most);

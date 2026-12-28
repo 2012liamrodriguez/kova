@@ -763,7 +763,7 @@ async function makePicture(system, history, words, reply, label) {
   }
   if (result.allowed === false) {
     return NOT_MADE.replace("{}", `the user already made today's ${result.limit} pictures. More come back at ${account.resetTime()}` +
-      (account.isPremium() ? "" : ", and with Premium they can make 25 a day"));
+      (account.isPremium() ? "" : ", and with Premium they can make as many as they want"));
   }
   const why = { full: "the picture maker is full for today, for everybody. It works again tomorrow", off: "making pictures isn't turned on in this app yet",
     offline: "making pictures needs the internet" }[result.problem] || "the picture maker had a problem. They can try again";
@@ -1215,6 +1215,7 @@ async function renderSettings() {
 function pictureNote() {
   if (!account.accountsOn) return "";
   const now = account.plan();
+  if (now.premium) return " Unlimited pictures with Premium.";
   if (!now.picture_limit) return "";
   return ` ${Math.max(0, now.picture_limit - (now.pictures || 0))} of ${now.picture_limit} pictures left today.`;
 }
