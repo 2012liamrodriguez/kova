@@ -26,8 +26,8 @@ drop policy if exists "read my premium" on public.premium;
 create policy "read my usage" on public.usage for select using ((select auth.uid()) = user_id);
 create policy "read my premium" on public.premium for select using ((select auth.uid()) = user_id);
 
--- How many free messages a day. Change the 10 here and in config.js together.
-create or replace function public.kova_free_messages() returns int language sql immutable set search_path = '' as $$ select 10 $$;
+-- How many free messages a day. Change the 30 here and in config.js together.
+create or replace function public.kova_free_messages() returns int language sql immutable set search_path = '' as $$ select 30 $$;
 
 create or replace function public.kova_has_premium(person uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
@@ -69,7 +69,7 @@ drop policy if exists "read my pictures" on public.pictures;
 create policy "read my pictures" on public.pictures for select using ((select auth.uid()) = user_id);
 
 -- The Online brain (Cloudflare) answers for phones that can't run KOVA's brain inside.
--- Every call to it counts here, so nobody can use it without limit. Change 60 and 600 here.
+-- Every call to it counts here, so nobody can use it without limit. Change 180 and 600 here.
 create table if not exists public.cloud (
   user_id uuid not null references auth.users on delete cascade,
   day date not null,
@@ -161,7 +161,7 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare
   today date := (now() at time zone 'utc')::date;
   premium boolean := public.kova_has_premium(person);
-  most int := case when premium then 600 else 60 end;
+  most int := case when premium then 600 else 180 end;
   used int;
   now_calls int;
 begin
