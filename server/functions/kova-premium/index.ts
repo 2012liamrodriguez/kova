@@ -4,6 +4,7 @@
 //   manage   -> Polar's page to cancel or change the payment card
 //   delete   -> erases this person's account
 //   draw     -> makes a picture with Cloudflare's free picture maker (FLUX.1 schnell)
+//   chat     -> the Online brain: answers with Cloudflare's Qwen3 30B, for phones that can't run KOVA's brain inside
 // Secrets it needs (Supabase > Edge Functions > Secrets):
 //   POLAR_ACCESS_TOKEN  an Organization Access Token from Polar (Settings > Developers)
 //   POLAR_PRODUCT_ID    the ID of the "KOVA Premium" product in Polar
@@ -23,6 +24,8 @@ const POLAR = Deno.env.get("POLAR_API") ?? // only for tests
 const CLOUDFLARE_ACCOUNT = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") ?? "";
 const CLOUDFLARE_TOKEN = Deno.env.get("CLOUDFLARE_API_TOKEN") ?? "";
 const CLOUDFLARE = Deno.env.get("CLOUDFLARE_API") ?? "https://api.cloudflare.com/client/v4"; // another address only for tests
+
+const BRAIN = "@cf/qwen/qwen3-30b-a3b-fp8"; // fast and cheap: about 600 answers a day fit in Cloudflare's free part
 
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -57,6 +60,28 @@ async function makePicture(prompt: string) {
   return { problem: full ? "full" : `the picture maker answered ${reply.status}: ${said}` };
 }
 
+// What the app may send to the Online brain: only these, and not too much
+function cleanChat(body: Record<string, unknown>) {
+  const messages = Array.isArray(body.messages) ? body.messages.slice(-40) : [];
+  let letters = 0;
+  const kept = [];
+  for (const message of messages) {
+    const role = message && typeof message === "object" ? (message as { role?: string }).role : "";
+    const content = message && typeof message === "object" ? (message as { content?: unknown }).content : "";
+    if (!["system", "user", "assistant"].includes(String(role)) || typeof content !== "string") continue;
+    letters += content.length;
+    kept.push({ role, content });
+  }
+  if (!kept.length || letters > 60000) return null;
+  const number = (value: unknown, low: number, high: number, usual: number) =>
+    typeof value === "number" && isFinite(value) ? Math.min(high, Math.max(low, value)) : usual;
+  return {
+    model: BRAIN, messages: kept, stream: body.stream === true,
+    max_tokens: Math.round(number(body.max_tokens, 1, 1600, 900)),
+    temperature: number(body.temperature, 0, 1.5, 0.7), top_p: number(body.top_p, 0.05, 1, 0.8),
+  };
+}
+
 // Only addresses that start like the app's own address can be used to come back
 function safeBack(back: unknown, origin: string | null) {
   if (typeof back !== "string") return null;
@@ -87,12 +112,37 @@ async function handle(request: Request): Promise<Response> {
   const { data: { user } } = await asPerson.auth.getUser();
   if (!user) return answer({ error: "Sign in first" }, 401);
 
-  const { action, back, prompt } = await request.json().catch(() => ({}));
+  const asked = await request.json().catch(() => ({}));
+  const { action, back, prompt } = asked;
   const admin = createClient(SUPABASE, ADMIN);
 
   if (action === "delete") {
     const { error } = await admin.auth.admin.deleteUser(user.id); // their usage and premium rows go with it
     return error ? answer({ error: error.message }, 500) : answer({ deleted: true });
+  }
+
+  if (action === "chat") {
+    if (!CLOUDFLARE_ACCOUNT || !CLOUDFLARE_TOKEN) return answer({ error: "The Online brain isn't turned on yet", off: true }, 503);
+    const chat = cleanChat(asked);
+    if (!chat) return answer({ error: "That message is too long for the Online brain" }, 400);
+    const { data: counted, error } = await admin.rpc("use_cloud", { person: user.id, answer: chat.stream });
+    if (error) return answer({ error: error.message }, 500);
+    if (!counted.allowed) {
+      return answer({ error: counted.why === "messages" ? "No free messages left today" : "The Online brain is resting until tomorrow", limit: counted.why }, 429);
+    }
+    const reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/v1/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify(chat),
+    });
+    if (!reply.ok || !reply.body) {
+      const said = (await reply.text().catch(() => "")).slice(0, 300);
+      return answer({ error: `The Online brain answered ${reply.status}: ${said}`, full: reply.status === 429 }, 502);
+    }
+    // The answer goes to the phone while Cloudflare writes it, word by word
+    return new Response(reply.body, {
+      headers: { ...HEADERS, "Content-Type": chat.stream ? "text/event-stream" : "application/json", "Cache-Control": "no-cache" },
+    });
   }
 
   if (action === "draw") {

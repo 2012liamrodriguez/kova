@@ -67,6 +67,18 @@ alter table public.pictures enable row level security;
 drop policy if exists "read my pictures" on public.pictures;
 create policy "read my pictures" on public.pictures for select using ((select auth.uid()) = user_id);
 
+-- The Online brain (Cloudflare) answers for phones that can't run KOVA's brain inside.
+-- Every call to it counts here, so nobody can use it without limit. Change 60 and 600 here.
+create table if not exists public.cloud (
+  user_id uuid not null references auth.users on delete cascade,
+  day date not null,
+  calls int not null default 0,
+  primary key (user_id, day)
+);
+alter table public.cloud enable row level security;
+drop policy if exists "read my cloud" on public.cloud;
+create policy "read my cloud" on public.cloud for select using ((select auth.uid()) = user_id);
+
 create or replace function public.kova_picture_limit(premium boolean) returns int
 language sql immutable set search_path = '' as $$ select case when premium then 25 else 3 end $$;
 
@@ -74,6 +86,7 @@ language sql immutable set search_path = '' as $$ select case when premium then 
 create or replace function public.kova_forget_old_days() returns void language sql security definer set search_path = '' as $$
   delete from public.usage where day < (now() at time zone 'utc')::date - 40;
   delete from public.pictures where day < (now() at time zone 'utc')::date - 40;
+  delete from public.cloud where day < (now() at time zone 'utc')::date - 40;
 $$;
 revoke all on function public.kova_forget_old_days() from public, anon, authenticated;
 
@@ -139,3 +152,31 @@ revoke all on function public.kova_has_premium(uuid) from public, anon, authenti
 grant execute on function public.kova_status() to authenticated;
 grant execute on function public.use_message() to authenticated;
 
+
+-- One call to the Online brain. answer = true for an answer the person sees (it needs a free message left)
+create or replace function public.use_cloud(person uuid, answer boolean) returns json
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  today date := (now() at time zone 'utc')::date;
+  premium boolean := public.kova_has_premium(person);
+  most int := case when premium then 600 else 60 end;
+  used int;
+  now_calls int;
+begin
+  if answer and not premium then
+    select u.used into used from public.usage u where u.user_id = person and u.day = today;
+    if coalesce(used, 0) >= public.kova_free_messages() then
+      return json_build_object('allowed', false, 'why', 'messages');
+    end if;
+  end if;
+  insert into public.cloud (user_id, day, calls) values (person, today, 0) on conflict do nothing;
+  update public.cloud set calls = calls + 1
+    where user_id = person and day = today and calls < most
+    returning calls into now_calls;
+  if now_calls is null then
+    return json_build_object('allowed', false, 'why', 'calls');
+  end if;
+  return json_build_object('allowed', true, 'calls', now_calls, 'limit', most);
+end $$;
+revoke all on function public.use_cloud(uuid, boolean) from public, anon, authenticated;
+grant execute on function public.use_cloud(uuid, boolean) to service_role;

@@ -157,6 +157,83 @@ export async function useMessage() {
 
 const ask = (action) => callServer({ action, back: appUrl() });
 
+// ---------------------------------------------------------------- the Online brain
+
+// Qwen 3 thinks before answering unless it reads /no_think
+function forOnline(request) {
+  const thinking = !!(request.extra_body && request.extra_body.enable_thinking);
+  const messages = request.messages.map((message) => ({ role: message.role, content: message.content }));
+  if (!thinking) {
+    if (messages[0] && messages[0].role === "system") messages[0] = { ...messages[0], content: `${messages[0].content}\n/no_think` };
+    else messages.unshift({ role: "system", content: "/no_think" });
+  }
+  return messages;
+}
+
+// KOVA's brain on the internet (Cloudflare, through KOVA's server), with the same shape as the brain
+// inside the phone, so the app uses both the same way. Only for signed-in accounts.
+export function onlineEngine() {
+  let stopper = null;
+  async function call(body, signal) {
+    const { data } = await client.auth.getSession();
+    const token = data && data.session && data.session.access_token;
+    if (!token) throw new Error("Sign in again to use the Online brain");
+    let reply;
+    try {
+      reply = await fetch(`${ACCOUNTS.supabaseUrl}/functions/v1/kova-premium`, {
+        method: "POST", signal,
+        headers: { Authorization: `Bearer ${token}`, apikey: ACCOUNTS.supabaseKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "chat", ...body }),
+      });
+    } catch (error) {
+      if (error.name === "AbortError") throw error;
+      throw new Error("KOVA's Online brain needs the internet");
+    }
+    if (!reply.ok) {
+      let said = "";
+      try { said = (await reply.json()).error || ""; } catch (problem) { /* no message */ }
+      const error = new Error(said || `The Online brain answered ${reply.status}`);
+      error.status = reply.status;
+      throw error;
+    }
+    return reply;
+  }
+  return {
+    online: true,
+    async reload() {},
+    setInitProgressCallback() {},
+    interruptGenerate() { if (stopper) stopper.abort(); },
+    chat: { completions: { async create(request) {
+      const body = { messages: forOnline(request), stream: !!request.stream, max_tokens: request.max_tokens,
+        temperature: request.temperature, top_p: request.top_p };
+      if (!request.stream) return (await call(body)).json();
+      stopper = new AbortController();
+      const reply = await call(body, stopper.signal);
+      const reader = reply.body.getReader();
+      const decoder = new TextDecoder();
+      return (async function* () {
+        let waiting = "";
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            waiting += decoder.decode(value, { stream: true });
+            const lines = waiting.split("\n");
+            waiting = lines.pop();
+            for (const line of lines) {
+              const data = line.replace(/^data:\s*/, "").trim();
+              if (!line.startsWith("data:") || !data || data === "[DONE]") continue;
+              try { yield JSON.parse(data); } catch (error) { /* a broken piece: skip it */ }
+            }
+          }
+        } catch (error) {
+          if (error.name !== "AbortError") throw new Error("The Online brain stopped. Check the internet and send it again.");
+        }
+      })();
+    } } },
+  };
+}
+
 // A picture from words, made on the server (it counts the pictures of each day)
 export async function draw(prompt) {
   if (!accountsOn) return { allowed: true, problem: "off" };

@@ -16,7 +16,11 @@ const BRAINS = {
   fast: { name: "Fast", model: "Qwen3.5-0.8B", memory: 1.6, about: "For phones with little memory. Quick, but makes more mistakes." },
   normal: { name: "Normal", model: "Qwen3.5-2B", memory: 2.2, about: "The best for most phones." },
   smart: { name: "Smart", model: "Qwen3.5-4B", memory: 3.9, about: "Smarter and slower. For strong phones with 8 GB of RAM or more." },
+  online: { name: "Online", model: "Qwen3 30B, on the internet", memory: 0, online: true,
+    about: "KOVA's brain on the internet: the smartest and fast on any phone, with nothing to download. It needs the internet, and your messages go to KOVA's server to be answered (they aren't kept there)." },
 };
+const ONLINE_NOTE = "KOVA's brain can't run on this phone's graphics chip. Use the Online brain instead: it works on any phone, it's smarter, " +
+  "and there's nothing to download. It needs the internet.";
 const SETTINGS = {
   brain: "", downloaded: "", accepted: "", acceptedSent: "", length: "Normal", language: "Same as mine", deep: false, memory: true,
   speak: "When I talk", voice: "Español", name: "", about: "", color: "Cosmic", size: "Normal", dark: false, animations: true,
@@ -234,7 +238,9 @@ async function checkGpu() {
 }
 
 // 16-bit math is faster; the safe version (32-bit) is for phones without it, or whose graphics chip has trouble with it
-const modelId = (brain) => `${BRAINS[brain].model}-${gpu.f16 && !settings.safe ? "q4f16_1" : "q4f32_1"}-MLC`;
+const modelId = (brain) => (BRAINS[brain].online ? "online" : `${BRAINS[brain].model}-${gpu.f16 && !settings.safe ? "q4f16_1" : "q4f32_1"}-MLC`);
+const canOnline = () => account.accountsOn; // the Online brain answers through KOVA's server
+const brainsHere = () => Object.keys(BRAINS).filter((key) => (BRAINS[key].online ? canOnline() : gpu.ok));
 let lastProblem = "";
 
 function recommended() {
@@ -260,6 +266,14 @@ async function keepScreenOn(on) {
 // Loads the brain into the phone's graphics chip, downloading it the first time
 async function load(brain, progress) {
   const id = modelId(brain);
+  if (BRAINS[brain].online) { // nothing to download: the brain on the internet
+    try { brainWorker && brainWorker.terminate(); } catch (error) { /* already gone */ }
+    brainWorker = null;
+    engine = window.KOVA_TEST_ONLINE || account.onlineEngine();
+    progress && progress({ progress: 1, text: "Online" });
+    return;
+  }
+  if (engine && engine.online) engine = null; // back from the Online brain: a new brain inside the phone
   if (window.KOVA_TEST_ENGINE) {
     engine = window.KOVA_TEST_ENGINE;
     await engine.reload(id, progress);
@@ -303,7 +317,7 @@ async function withBrain(work) {
   try {
     return await work();
   } catch (error) {
-    if (!GPU_TROUBLE.test(String((error && error.message) || error))) throw error;
+    if ((engine && engine.online) || !GPU_TROUBLE.test(String((error && error.message) || error))) throw error;
     await restartBrain();
     return work();
   }
@@ -319,6 +333,7 @@ function progressText(report) {
 
 function trouble(error, starting = true) {
   const text = String(error && error.message || error);
+  if (/Online brain|needs the internet|Sign in again/i.test(text)) return text.endsWith(".") ? text : `${text}.`;
   if (GPU_TROUBLE.test(text)) {
     return "The phone's graphics chip stopped KOVA again. It may need more free memory: close other apps, keep KOVA open while it answers, " +
       (settings.brain === "fast" ? "and try again." : "or switch to the Fast brain in Settings.");
@@ -383,16 +398,18 @@ let chosen = "";
 function showSetup(note = "") {
   show("setup");
   document.body.classList.remove("kv-chat");
+  const here = brainsHere();
   chosen ||= settings.brain || recommended();
-  if (chosen === "smart" && !account.isPremium()) chosen = recommended();
-  $("sizes").innerHTML = Object.entries(BRAINS).map(([key, brain]) => `
+  if ((chosen === "smart" && !account.isPremium()) || !here.includes(chosen)) chosen = here.includes(recommended()) ? recommended() : here[0];
+  $("sizes").innerHTML = here.map((key) => [key, BRAINS[key]]).map(([key, brain]) => `
     <button class="size" type="button" role="radio" aria-checked="${key === chosen}" data-brain="${key}">
       <b>${brain.name}</b>${needsPremium(key) ? '<em class="badge">Premium</em>' : key === recommended() ? "<em>Recommended</em>" : ""}
-      <span>${brain.about} Needs about ${brain.memory} GB of memory.</span>
+      <span>${brain.about}${brain.online ? "" : ` Needs about ${brain.memory} GB of memory.`}</span>
     </button>`).join("");
-  $("setup-lead").textContent = note || "KOVA's brain lives inside your phone. Download it once, and KOVA works anywhere, even without the internet.";
+  $("setup-lead").textContent = note || (gpu.ok ? "KOVA's brain lives inside your phone. Download it once, and KOVA works anywhere, even without the internet."
+    : "This browser can't run KOVA's brain inside the phone, but the Online brain works here.");
   $("download").disabled = false;
-  $("download").textContent = settings.downloaded ? "Download this brain" : "Download KOVA";
+  showDownloadLabel();
   $("progress").hidden = true;
   $("back").hidden = !(settings.downloaded && engine);
   $("setup-agree").hidden = agreed();
@@ -406,19 +423,25 @@ $("back").addEventListener("click", () => {
   openApp();
 });
 
+function showDownloadLabel() {
+  $("download").textContent = BRAINS[chosen] && BRAINS[chosen].online ? "Use the Online brain" : settings.downloaded ? "Download this brain" : "Download KOVA";
+  $("setup-hint").hidden = !!(BRAINS[chosen] && BRAINS[chosen].online);
+}
+
 $("sizes").addEventListener("click", (event) => {
   const card = event.target.closest(".size");
   if (!card) return;
   if (needsPremium(card.dataset.brain)) return openPremium("smart");
   chosen = card.dataset.brain;
   for (const each of $("sizes").children) each.setAttribute("aria-checked", each === card);
+  showDownloadLabel();
 });
 
 $("download").addEventListener("click", async () => {
   if (needsAgreement("setup")) return;
   const button = $("download");
   button.disabled = true;
-  button.textContent = "Downloading...";
+  button.textContent = BRAINS[chosen] && BRAINS[chosen].online ? "Starting..." : "Downloading...";
   $("back").hidden = true;
   $("progress").hidden = false;
   keepScreenOn(true);
@@ -436,11 +459,11 @@ $("download").addEventListener("click", async () => {
     settings.downloaded = modelId(chosen);
     saveSettings();
     ready = true;
-    if (old && old !== settings.downloaded && !window.KOVA_TEST_ENGINE) {
+    if (old && old !== "online" && old !== settings.downloaded && !window.KOVA_TEST_ENGINE) {
       try { (await webllm()).deleteModelAllInfoInCache(old); } catch (error) { /* it stays, no harm */ }
     }
     openApp();
-    toast("KOVA is ready. It works without the internet now.");
+    toast(BRAINS[chosen].online ? "KOVA is ready. Its Online brain answers from the internet." : "KOVA is ready. It works without the internet now.");
   } catch (error) {
     showSetup(trouble(error));
   } finally {
@@ -581,7 +604,9 @@ function nameFrom(text) {
 }
 
 function systemPrompt() {
-  const lines = [SYSTEM, LENGTHS[settings.length], LANGUAGES[settings.language]];
+  const where = BRAINS[settings.brain] && BRAINS[settings.brain].online
+    ? SYSTEM.replace("You run inside the user's phone.", "You run on KOVA's server and answer on the user's phone.") : SYSTEM;
+  const lines = [where, LENGTHS[settings.length], LANGUAGES[settings.language]];
   if (settings.name.trim()) lines.push(`The user's name is ${settings.name.trim()}. Use it sometimes, not in every message.`);
   if (settings.about.trim()) lines.push(`What the user wants you to know about them: ${settings.about.trim()}`);
   if (settings.memory && account.isPremium() && facts.length) {
@@ -674,6 +699,7 @@ async function shrinkPhoto(file) {
 }
 
 async function lookAtPhoto(mine, words, label) {
+  if (!gpu.ok && !window.KOVA_TEST_EYES) { toast("KOVA's eyes need WebGPU, and this browser doesn't have it, so KOVA can't look at photos here.", 7); return; }
   const already = await eyes.downloaded();
   label(already ? "Looking at your photo" : "Downloading KOVA's eyes (once)");
   try {
@@ -759,7 +785,7 @@ async function stream(messages, deep, reply, thinking) {
     } catch (error) {
       if (live) live.remove();
       reply.content = "";
-      if (attempt > 0 || !GPU_TROUBLE.test(String((error && error.message) || error))) throw error;
+      if (attempt > 0 || (engine && engine.online) || !GPU_TROUBLE.test(String((error && error.message) || error))) throw error;
       if (!thinking.isConnected) $("messages").appendChild(thinking); // the "Thinking" line comes back while it restarts
       await restartBrain();
       label("Thinking");
@@ -905,9 +931,17 @@ async function send(text, how = {}) {
   } else {
     if (live) live.remove();
     if (text && !$("text").value) $("text").value = text; // your message stays, to send again
-    const stopped = problem && GPU_TROUBLE.test(String(problem.message || problem));
+    const stopped = problem && !(engine && engine.online) && GPU_TROUBLE.test(String(problem.message || problem));
+    if (problem && problem.status === 429 && /free messages/i.test(problem.message)) { openPremium("limit"); return; }
     if (stopped) lastProblem = String(problem.message || problem).slice(0, 200);
-    if (stopped && gpu.f16 && !settings.safe) { // the graphics chip stopped twice: try the safe version of the brain
+    if (stopped && settings.safe && canOnline()) { // even the safe version stops: the Online brain works on any phone
+      try { brainWorker && brainWorker.terminate(); } catch (error) { /* already gone */ }
+      brainWorker = null;
+      engine = null;
+      chosen = "online";
+      ready = false;
+      showSetup(ONLINE_NOTE);
+    } else if (stopped && gpu.f16 && !settings.safe) { // the graphics chip stopped twice: try the safe version of the brain
       settings.safe = true;
       saveSettings();
       try { brainWorker && brainWorker.terminate(); } catch (error) { /* already gone */ }
@@ -1085,10 +1119,10 @@ async function renderSettings() {
     ${await accountPart()}
     <div class="part">Brain</div>
     <p class="note">Now: <b>${brain.name}</b> (${brain.model}). ${space}</p>
-    <div class="choice" data-brain-choice>${Object.entries(BRAINS).map(([key, each]) =>
+    <div class="choice" data-brain-choice>${brainsHere().map((key) => [key, BRAINS[key]]).map(([key, each]) =>
       `<button type="button" data-brain="${key}" aria-pressed="${key === settings.brain}" class="${needsPremium(key) ? "locked" : ""}">${each.name}${needsPremium(key) ? " 🔒" : ""}</button>`).join("")}</div>
-    <p class="note">Changing it downloads the new brain and deletes the old one.</p>
-    ${toggle("safe", "Safe mode", "The brain uses 32-bit math: a little slower, but it works on more phones. Changing it downloads the brain again.")}
+    <p class="note">Fast, Normal and Smart live inside the phone: changing one downloads the new brain and deletes the old one. Online needs the internet and nothing to download.</p>
+    ${brain.online || !gpu.ok ? "" : toggle("safe", "Safe mode", "The brain uses 32-bit math: a little slower, but it works on more phones. Changing it downloads the brain again.")}
     <p class="note">Graphics chip: ${escape(gpu.info || "unknown")} · 16-bit math: ${gpu.f16 ? "yes" : "no"}${lastProblem ? `<br>Last problem: ${escape(lastProblem)}` : ""}</p>
 
     <div class="part">Answers</div>
@@ -1207,7 +1241,8 @@ $("settings-body").addEventListener("click", async (event) => {
     $("settings").hidden = true;
     chosen = target.dataset.brain;
     ready = false;
-    showSetup(`Switch to the ${BRAINS[chosen].name} brain? It's a new download.`);
+    showSetup(BRAINS[chosen].online ? "Switch to the Online brain? It answers from the internet, with nothing to download."
+      : `Switch to the ${BRAINS[chosen].name} brain? It's a new download.`);
   } else if ("forgetEyes" in target.dataset) {
     await eyes.forget();
     toast("KOVA's eyes are deleted. The next photo downloads them again.");
@@ -1549,12 +1584,12 @@ async function proceed() {
     }).catch(() => {});
   }
   gpu = await checkGpu();
-  if (!gpu.ok) {
+  if (!gpu.ok && !canOnline()) {
     show("cannot");
     $("cannot-detail").textContent = gpu.reason || "";
     return;
   }
-  if (!agreed() || !settings.downloaded || !BRAINS[settings.brain] || settings.downloaded !== modelId(settings.brain)) {
+  if (!agreed() || !settings.downloaded || !BRAINS[settings.brain] || settings.downloaded !== modelId(settings.brain) || !brainsHere().includes(settings.brain)) {
     showSetup();
     return;
   }

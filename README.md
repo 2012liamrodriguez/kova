@@ -24,7 +24,7 @@ KOVA's brain runs inside your phone, so it works without the internet once it's 
 - **Does things on your phone:** calls, messages, WhatsApp, email, maps, music, alarms, reminders and notes, always with a tap from you
 - Remembers what matters to you between chats
 - Talks and listens: press the microphone, and hear the answers
-- Three brains: **Fast**, **Normal** and **Smart**
+- Four brains: **Fast**, **Normal** and **Smart** inside the phone, and **Online** (Qwen3 30B) for any phone
 
 ## Free and Premium
 
