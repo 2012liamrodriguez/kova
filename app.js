@@ -796,7 +796,7 @@ async function send(text, how = {}) {
   if (!text && !attached) return;
   if (checking) return;
   checking = true;
-  const allowed = await account.useMessage(); // the server counts it, so the limit is the same everywhere
+  const allowed = await account.canSend(); // asks the server; the message counts only if KOVA answers
   checking = false;
   if (!allowed.allowed) {
     if (text && !$("text").value) $("text").value = text; // keep what you wrote for later
@@ -895,7 +895,7 @@ async function send(text, how = {}) {
     scrollDown();
     if (settings.speak === "Always" || (settings.speak === "When I talk" && spoke)) speak(reply.content);
     if (account.isPremium() && !reply.action) learning = learn(system, history, reply.content, text).catch(() => {});
-    leftToday(allowed);
+    account.useMessage().then(leftToday).catch(() => {}); // counted now, because KOVA answered
   } else {
     if (live) live.remove();
     if (text && !$("text").value) $("text").value = text; // your message stays, to send again
@@ -1254,7 +1254,8 @@ $("buy").onclick = async () => {
   } catch (error) {
     $("buy").disabled = false;
     $("buy").textContent = "Get Premium";
-    toast(navigator.onLine ? `Couldn't open the payment page: ${error.message}` : "Connect to the internet to get Premium.", 6);
+    toast(!navigator.onLine ? "Connect to the internet to get Premium."
+      : /set up/i.test(error.message) ? "Premium isn't open yet. Payments are coming soon!" : `Couldn't open the payment page: ${error.message}`, 6);
   }
 };
 

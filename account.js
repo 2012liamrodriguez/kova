@@ -21,7 +21,8 @@ export function utcDay(time = Date.now()) {
 export function resetTime() {
   const next = new Date();
   next.setUTCHours(24, 0, 0, 0);
-  return next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return next.toDateString() === new Date().toDateString() ? time : `${time} tomorrow`;
 }
 
 function readPlan() {
@@ -105,16 +106,37 @@ export async function status() {
   }
 }
 
+// Asks KOVA's server function. Its own error message is shown, not just "non-2xx status code".
+async function callServer(body) {
+  const { data, error } = await client.functions.invoke("kova-premium", { body });
+  if (error) {
+    let said = "";
+    try { said = (await error.context.json()).error || ""; } catch (problem) { /* no message */ }
+    throw new Error(said || error.message);
+  }
+  if (data && data.error) throw new Error(data.error);
+  return data;
+}
+
 // Checks with Polar if you paid, and tells the server
 export async function refresh() {
   if (!accountsOn) return unlimited;
-  const { data, error } = await client.functions.invoke("kova-premium", { body: { action: "refresh" } });
-  if (error) throw error;
+  const data = await callServer({ action: "refresh" });
   const now = await status();
   return writePlan({ ...now, premium: !!data.premium || now.premium, until: data.until || now.until });
 }
 
-// One message. The server counts it, so the limit is the same on every phone.
+// Can you send one more message? Asks the server without counting it (the phone's copy without internet).
+// The message is counted only after KOVA answers, so a failed answer doesn't use one.
+export async function canSend() {
+  if (!accountsOn) return unlimited;
+  const kept = plan();
+  if (kept.premium && Date.now() - (readPlan() || {}).checked < 6 * 36e5) return { ...kept, allowed: true }; // checked lately: no wait
+  const now = await status();
+  return { ...now, allowed: !!now.premium || now.used < now.limit };
+}
+
+// One message, after KOVA answered. The server counts it, so the limit is the same on every phone.
 export async function useMessage() {
   if (!accountsOn) return unlimited;
   const kept = plan();
@@ -133,20 +155,12 @@ export async function useMessage() {
   }
 }
 
-async function ask(action) {
-  const { data, error } = await client.functions.invoke("kova-premium", { body: { action, back: appUrl() } });
-  if (error) throw error;
-  if (data && data.error) throw new Error(data.error);
-  return data;
-}
+const ask = (action) => callServer({ action, back: appUrl() });
 
 // A picture from words, made on the server (it counts the pictures of each day)
 export async function draw(prompt) {
   if (!accountsOn) return { allowed: true, problem: "off" };
-  const { data, error } = await client.functions.invoke("kova-premium", { body: { action: "draw", prompt } });
-  if (error) throw error;
-  if (data && data.error) throw new Error(data.error);
-  return data; // { allowed, image (base64 JPEG) or problem, made, limit }
+  return callServer({ action: "draw", prompt }); // { allowed, image (base64 JPEG) or problem, made, limit }
 }
 
 export const checkoutUrl = async () => (await ask("checkout")).url;

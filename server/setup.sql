@@ -26,8 +26,8 @@ drop policy if exists "read my premium" on public.premium;
 create policy "read my usage" on public.usage for select using ((select auth.uid()) = user_id);
 create policy "read my premium" on public.premium for select using ((select auth.uid()) = user_id);
 
--- How many free messages a day. Change the 5 here and in config.js together.
-create or replace function public.kova_free_messages() returns int language sql immutable set search_path = '' as $$ select 5 $$;
+-- How many free messages a day. Change the 10 here and in config.js together.
+create or replace function public.kova_free_messages() returns int language sql immutable set search_path = '' as $$ select 10 $$;
 
 create or replace function public.kova_has_premium(person uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
