@@ -620,22 +620,66 @@ function nameFrom(text) {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-// A short name that sums up the chat (2 to 5 words), made by KOVA after its first answer.
-// Until it's ready, or if it doesn't work, the chat keeps the first words of your message as its name.
-async function nameChat(which, asked, answered) {
-  if (which.titled || !asked) return;
-  which.titled = true;
+// What a chat is about: your first message, and KOVA's first answer (if it gave one)
+function firstPair(which) {
+  const asked = which.messages.find((message) => message.role === "user");
+  const answered = which.messages.find((message) => message.role === "assistant" && (message.content || message.made));
+  const words = asked ? asked.content || (asked.file && asked.file.name) || (asked.picture ? "a photo" : "") : "";
+  return words ? [words, answered ? answered.content || "a picture" : ""] : null;
+}
+
+// Did KOVA already give this chat its short name? Older chats were marked "titled" even when naming failed:
+// those still show the first words of your message, so they get another try.
+function hasKovaName(which) {
+  if (which.named) return true;
+  if (!which.titled) return false;
+  const asked = which.messages.find((message) => message.role === "user");
+  return !asked || !asked.content || which.name !== nameFrom(asked.content);
+}
+
+// KOVA's words, cleaned into a chat name: one line, no "Title:", no quotes, no period, at most 40 letters
+function cleanName(words) {
+  let name = (words.split("\n").find((line) => line.trim()) || "")
+    .replace(/^\s*(chat\s*)?(title|name|t[ií]tulo|nombre)\s*:\s*/i, "").replace(/^["'“”*#\s]+|["'“”*.\s]+$/g, "").trim();
+  if (name.length > 40) name = name.slice(0, 41).replace(/\s+\S*$/, "").slice(0, 40).trim(); // cut between words
+  return name.length < 2 ? "" : name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+// A short name that sums up the chat (2 to 5 words), made by KOVA after it answers.
+// Until it's ready, the chat shows the first words of your message. If naming doesn't work (the brain was busy,
+// or the first answer failed), it tries again after the next answer, and when you open your chats.
+const NAME_TRIES = 2; // tries per chat each time KOVA is opened
+const nameTries = new Map();
+async function nameChat(which) {
+  const pair = firstPair(which);
+  if (!pair || !engine || hasKovaName(which) || (nameTries.get(which.id) || 0) >= NAME_TRIES) return;
+  nameTries.set(which.id, (nameTries.get(which.id) || 0) + 1);
+  const [asked, answered] = pair;
   const words = await quick([
     { role: "system", content: "You give chats a name. Reply with only a short title of 2 to 5 words that sums up what the chat is about, " +
       "in the same language the user wrote in. No quotes, no period at the end, no emoji." },
-    { role: "user", content: `User: ${asked.slice(0, 600)}\nAssistant: ${answered.slice(0, 600)}\n\nTitle:` },
-  ], 40);
-  const name = (words.split("\n").find((line) => line.trim()) || "")
-    .replace(/^\s*(title|t[ií]tulo)\s*:\s*/i, "").replace(/^["'*#\s]+|["'*.\s]+$/g, "").slice(0, 40).trim();
-  if (name.length < 2) return;
-  which.name = name.charAt(0).toUpperCase() + name.slice(1);
+    { role: "user", content: `User: ${asked.slice(0, 600)}` + (answered ? `\nAssistant: ${answered.slice(0, 600)}` : "") + "\n\nTitle:" },
+  ], 60);
+  const name = cleanName(words);
+  if (!name || hasKovaName(which)) return;
+  which.name = name;
+  which.named = which.titled = true;
   await keep("chats", which);
   renderChats();
+}
+
+// When you open your chats, the newest ones that still have no name from KOVA get one.
+// The Online brain names a few at once; the brain inside the phone does one at a time, so your next message doesn't wait.
+let namedOld = 0;
+function nameOldChats() {
+  if (!ready || !engine || busy || namedOld >= 6) return;
+  const waiting = chats.filter((each) => firstPair(each) && !hasKovaName(each) && (nameTries.get(each.id) || 0) < NAME_TRIES)
+    .sort((a, b) => b.updated - a.updated).slice(0, engine.online ? 3 : 1);
+  for (const each of waiting) {
+    namedOld += 1;
+    if (engine.online) nameChat(each).catch(() => {});
+    else learning = learning.then(() => nameChat(each)).catch(() => {});
+  }
 }
 
 function systemPrompt() {
@@ -965,9 +1009,9 @@ async function send(text, how = {}) {
     scrollDown();
     if (settings.speak === "Always" || (settings.speak === "When I talk" && spoke)) speak(reply.content);
     if (account.isPremium() && !reply.action) learning = learn(system, history, reply.content, text).catch(() => {});
-    if (!before.length) { // the first answer of a new chat: KOVA gives the chat a short name, like on the PC
+    if (!hasKovaName(chat)) { // KOVA gives the chat a short name, like on the PC (also when the first answer had failed)
       const named = chat;
-      learning = learning.then(() => nameChat(named, text || (file && file.name) || "", reply.content || "a picture")).catch(() => {});
+      learning = learning.then(() => nameChat(named)).catch(() => {});
     }
     account.useMessage().then(leftToday).catch(() => {}); // counted now, because KOVA answered
   } else {
@@ -1101,7 +1145,7 @@ async function learn(system, history, answer, words) {
 
 function openDrawer(open) {
   $("drawer").hidden = !open;
-  if (open) { $("find").value = ""; renderChats(); }
+  if (open) { $("find").value = ""; renderChats(); nameOldChats(); }
 }
 $("menu").onclick = () => openDrawer(true);
 $("shade").onclick = () => openDrawer(false);
