@@ -40,7 +40,7 @@ svg .fill { fill: currentColor; stroke: none; }
 
 /* The orb: big on the start screen, a soft light behind the chat */
 #orb { position: fixed; z-index: 0; pointer-events: none; left: 50%; top: calc(var(--top) + 26vh); width: min(62vw, 330px); aspect-ratio: 1; transform: translate(-50%, -50%); transition: top .8s cubic-bezier(.16, 1, .3, 1), width .8s cubic-bezier(.16, 1, .3, 1), opacity .8s; }
-body.kv-chat #orb { top: calc(var(--top) + 120px); width: min(40vw, 190px); opacity: .32; }
+body.kv-chat #orb { top: calc(var(--top) + 150px); width: min(58vw, 280px); opacity: .32; }
 body.kv-setup #orb { top: calc(var(--top) + 15vh); width: min(40vw, 230px); }
 #orb .sphere {
     position: absolute; inset: 14%; border-radius: 50%;
@@ -94,7 +94,19 @@ body.kv-chat.kv-thinking #kova-orb, body.kv-chat.kv-writing #kova-orb { opacity:
 
 /* The chat */
 #app { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; }
-.top { display: flex; align-items: center; justify-content: space-between; padding: calc(var(--top) + 8px) 10px 8px; }
+.top { position: relative; display: flex; align-items: center; justify-content: space-between; padding: calc(var(--top) + 8px) 10px 8px; }
+.top > .name { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; }
+.top-right { display: flex; align-items: center; gap: 4px; }
+.get-premium { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border: 0; border-radius: 999px; cursor: pointer; white-space: nowrap;
+  font: 600 .76rem/1 var(--body); color: #fff; background: linear-gradient(135deg, #7C8CFF, #E05CFF); box-shadow: 0 4px 16px rgba(160, 110, 255, .3); }
+.get-premium[hidden] { display: none; }
+.get-premium svg { width: 12px; height: 12px; fill: currentColor; stroke: none; }
+.get-premium:active { transform: scale(.96); }
+.top-right #new { width: 40px; }
+/* Phones: the button stays clear of the KOVA name in the middle */
+@media (max-width: 440px) { .get-premium svg { display: none; } }
+@media (max-width: 390px) { .get-premium .get { display: none; } }
+@media (max-width: 340px) { .get-premium { padding: 0 8px; font-size: .7rem; } }
 .top .name, .drawer .name { font: 600 1.2rem/1 var(--display); letter-spacing: .22em; }
 .icon { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 14px; background: transparent; color: var(--quiet); }
 .icon:active { background: var(--glass); color: var(--text); }

@@ -272,6 +272,7 @@ async function keepScreenOn(on) {
 // Loads the brain into the phone's graphics chip, downloading it the first time
 async function load(brain, progress) {
   const id = modelId(brain);
+  document.body.classList.toggle("kv-online", !!BRAINS[brain].online); // the ball can use the whole graphics chip then
   if (BRAINS[brain].online) { // nothing to download: the brain on the internet
     try { brainWorker && brainWorker.terminate(); } catch (error) { /* already gone */ }
     brainWorker = null;
@@ -479,6 +480,7 @@ $("download").addEventListener("click", async () => {
 
 function openApp() {
   show("app");
+  premiumButton();
   greet();
   renderChats();
   renderChat();
@@ -1375,7 +1377,14 @@ function leftToday(state) {
   else if (left === 0) toast("That was your last free message today", 4);
 }
 
+// The "Get Premium" button at the top right: only for free accounts
+function premiumButton() {
+  $("get-premium").hidden = !account.accountsOn || account.isPremium();
+}
+$("get-premium").onclick = () => openPremium("plan");
+
 function afterPlanChange() {
+  premiumButton();
   if (!$("settings").hidden) renderSettings();
   if (!$("setup").hidden) showSetup();
 }

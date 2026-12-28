@@ -224,7 +224,8 @@
     const still = has("kv-still") || calm.matches, speed = still ? 0 : 1;
     if (still && ms - lastPaint < 250) return; // a still orb only needs a few pictures a second
     // While KOVA thinks or writes, a phone draws about 30 pictures a second, so the brain gets more of the graphics chip
-    if (SMALL && mood !== "ready" && ms - lastPaint < 30) return;
+    // (With the Online brain the phone's chip is free, so the ball stays smooth)
+    if (SMALL && !has("kv-online") && mood !== "ready" && ms - lastPaint < 30) return;
     const dt = Math.min((ms - last) / 1000, .1); last = ms;
     lastPaint = ms;
     clock += dt * speed;
