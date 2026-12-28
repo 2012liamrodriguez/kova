@@ -178,6 +178,7 @@ const ask = (action) => callServer({ action, back: appUrl() });
 
 // Only the words go to the Online brain
 const forOnline = (request) => request.messages.map((message) => ({ role: message.role, content: message.content }));
+const SILENT_MS = 45000; // an answer that sends nothing new for 45 seconds is over
 
 // KOVA's brain on the internet (Cloudflare, through KOVA's server), with the same shape as the brain
 // inside the phone, so the app uses both the same way. Only for signed-in accounts.
@@ -222,16 +223,23 @@ export function onlineEngine() {
       const decoder = new TextDecoder();
       return (async function* () {
         let waiting = "";
+        const stop = () => reader.cancel().catch(() => {});
         try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            waiting += decoder.decode(value, { stream: true });
+          reading: for (;;) {
+            // If no new words come for a long time, the answer is over: what came stays, and KOVA stops "writing"
+            let timer;
+            const silent = new Promise((done) => { timer = setTimeout(() => done({ silent: true }), SILENT_MS); });
+            const next = await Promise.race([reader.read(), silent]);
+            clearTimeout(timer);
+            if (next.silent) { stop(); break; }
+            if (next.done) break;
+            waiting += decoder.decode(next.value, { stream: true });
             const lines = waiting.split("\n");
             waiting = lines.pop();
             for (const line of lines) {
               const data = line.replace(/^data:\s*/, "").trim();
-              if (!line.startsWith("data:") || !data || data === "[DONE]") continue;
+              if (data === "[DONE]") { stop(); break reading; } // the end: no need to wait for the line to close
+              if (!line.startsWith("data:") || !data) continue;
               try { yield JSON.parse(data); } catch (error) { /* a broken piece: skip it */ }
             }
           }

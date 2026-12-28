@@ -168,12 +168,16 @@ async function startAnswer(reply: Response, streamed: boolean) {
   return {
     stream: new ReadableStream<Uint8Array>({
       start(controller) { controller.enqueue(piece(first)); },
+      // Each time, it sends the next words. Pieces with no words (the brain's reasoning, or the last piece that only says
+      // it finished) are skipped until words come: if nothing were sent, the stream would never ask again and the answer would freeze.
       async pull(controller) {
         try {
-          const { value, done } = await pieces.next();
-          if (done) { controller.enqueue(encoder.encode("data: [DONE]\n\n")); controller.close(); return; }
-          const words = textOf(value);
-          if (words) controller.enqueue(piece(words));
+          for (;;) {
+            const { value, done } = await pieces.next();
+            if (done) { controller.enqueue(encoder.encode("data: [DONE]\n\n")); controller.close(); return; }
+            const words = textOf(value);
+            if (words) { controller.enqueue(piece(words)); return; }
+          }
         } catch (error) {
           controller.error(error);
         }
