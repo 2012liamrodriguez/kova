@@ -91,6 +91,95 @@ function cleanChat(body: Record<string, unknown>) {
     messages: kept, stream: body.stream === true,
     max_tokens: Math.round(number(body.max_tokens, 1, 1600, 900)),
     temperature: number(body.temperature, 0, 1.5, 0.7), top_p: number(body.top_p, 0.05, 1, 0.8),
+    think: body.think === true, // Think more: the brain reasons before answering
+  };
+}
+
+// ---------------------------------------------------------------- reading the Online brain's answers
+
+// The words of one piece of an answer, whatever shape Cloudflare used. The brain's reasoning is not part of the answer.
+// deno-lint-ignore no-explicit-any
+function textOf(piece: any): string {
+  if (!piece || typeof piece !== "object") return "";
+  const choice = Array.isArray(piece.choices) ? piece.choices[0] : null;
+  const value = choice?.delta?.content ?? choice?.message?.content ?? choice?.text ?? piece.response ?? piece.result?.response;
+  return typeof value === "string" ? value : "";
+}
+
+// What a piece looks like, without its words (they are private): for the logs, when a brain gives no answer
+function shapeOf(value: unknown, depth = 0): unknown {
+  if (Array.isArray(value)) return depth > 4 ? "[...]" : value.slice(0, 1).map((each) => shapeOf(each, depth + 1));
+  if (value && typeof value === "object") {
+    if (depth > 4) return "{...}";
+    return Object.fromEntries(Object.entries(value).map(([key, each]) =>
+      [key, /^(error|errors|message|code|finish_reason|object|model)$/.test(key) && typeof each !== "object" ? String(each).slice(0, 200) : shapeOf(each, depth + 1)]));
+  }
+  return typeof value === "string" ? `text(${value.length})` : value;
+}
+
+// Cloudflare sends a streamed answer as lines that start with "data: ". Sometimes it sends one JSON instead.
+async function* piecesOf(reply: Response) {
+  if (!(reply.headers.get("Content-Type") ?? "").includes("event-stream")) {
+    yield await reply.json().catch(() => ({}));
+    return;
+  }
+  const reader = reply.body!.getReader();
+  const decoder = new TextDecoder();
+  let waiting = "";
+  const parse = (line: string) => {
+    const data = line.replace(/^data:\s*/, "").trim();
+    if (!line.startsWith("data:") || !data || data === "[DONE]") return null;
+    try { return JSON.parse(data); } catch { return null; } // a broken piece: skip it
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    waiting += decoder.decode(value, { stream: true });
+    const lines = waiting.split("\n");
+    waiting = lines.pop() ?? "";
+    for (const line of lines) { const piece = parse(line); if (piece) yield piece; }
+  }
+  const last = parse(waiting.trim());
+  if (last) yield last;
+}
+
+const encoder = new TextEncoder();
+const piece = (text: string) => encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: text } }] })}\n\n`);
+
+// Waits for the brain's first words. If it ends without any, KOVA tries the next brain instead of showing nothing.
+// The answer then goes to the phone word by word, always in the same shape (choices[0].delta.content).
+async function startAnswer(reply: Response, streamed: boolean) {
+  const pieces = piecesOf(reply);
+  const seen: unknown[] = [];
+  if (!streamed) {
+    let words = "";
+    for await (const each of pieces) { words += textOf(each); if (seen.length < 2) seen.push(shapeOf(each)); }
+    return words.trim() ? { json: { choices: [{ index: 0, message: { role: "assistant", content: words } }] } } : { empty: seen };
+  }
+  let first = "";
+  let last: unknown = null;
+  for (;;) {
+    const { value, done } = await pieces.next();
+    if (done) return { empty: [...seen, last && shapeOf(last)] };
+    if (seen.length < 3) seen.push(shapeOf(value)); else last = value;
+    first = textOf(value);
+    if (first) break;
+  }
+  return {
+    stream: new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(piece(first)); },
+      async pull(controller) {
+        try {
+          const { value, done } = await pieces.next();
+          if (done) { controller.enqueue(encoder.encode("data: [DONE]\n\n")); controller.close(); return; }
+          const words = textOf(value);
+          if (words) controller.enqueue(piece(words));
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+      cancel() { pieces.return(undefined); },
+    }),
   };
 }
 
@@ -142,35 +231,44 @@ async function handle(request: Request): Promise<Response> {
     if (!counted.allowed) {
       return answer({ error: counted.why === "messages" ? "No free messages left today" : "The Online brain is resting until tomorrow", limit: counted.why }, 429);
     }
+    const { think, ...ask } = chat;
     let reply: Response | null = null;
     let said = "";
+    let silent = 0; // brains that answered with no words
     // Each brain gets up to 3 tries when Cloudflare is only busy (it asks to wait a little), then the next brain
     brains: for (const model of BRAINS) {
+      let extras = true; // turning thinking off; if a brain doesn't accept it, it's asked again without
       for (let attempt = 0; attempt < 3; attempt++) {
         if (attempt) await wait(attempt * 1500);
         reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/v1/chat/completions`, {
           method: "POST",
           headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ ...chat, model }),
+          body: JSON.stringify({ ...ask, model, ...(extras ? { chat_template_kwargs: { enable_thinking: think } } : {}) }),
         });
-        if (reply.ok && reply.body) break brains;
+        if (reply.ok && reply.body) {
+          const started = await startAnswer(reply, ask.stream);
+          if ("stream" in started) {
+            // The answer goes to the phone while Cloudflare writes it, word by word
+            return new Response(started.stream, { headers: { ...HEADERS, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
+          }
+          if ("json" in started) return answer(started.json);
+          silent++;
+          console.error(`Online brain ${model} gave no words. What came: ${JSON.stringify(started.empty).slice(0, 900)}`);
+          continue brains; // try the next brain
+        }
         said = (await reply.text().catch(() => "")).slice(0, 400);
         console.error(`Online brain ${model} answered ${reply.status} (try ${attempt + 1}): ${said}`);
+        if (reply.status === 400 && extras) { extras = false; attempt--; continue; } // ask again, without the thinking switch
         if (!isBusy(reply.status, said)) break;
       }
       if (isBusy(reply!.status, said) || GONE.test(said)) continue; // busy or retired: try the next brain
       break; // a real problem (or today's free part is used up): the others won't work either
     }
-    if (!reply || !reply.ok || !reply.body) {
-      const status = reply?.status ?? 0;
-      if (isDaily(status, said)) return answer({ error: "The Online brain is full for today. It comes back tomorrow", full: true }, 502);
-      if (isBusy(status, said)) return answer({ error: "The Online brain is very busy right now. Send your message again in a minute", busy: true }, 503);
-      return answer({ error: `The Online brain had a problem (${status}). Try again in a moment` }, 502);
-    }
-    // The answer goes to the phone while Cloudflare writes it, word by word
-    return new Response(reply.body, {
-      headers: { ...HEADERS, "Content-Type": chat.stream ? "text/event-stream" : "application/json", "Cache-Control": "no-cache" },
-    });
+    const status = reply?.status ?? 0;
+    if (reply?.ok && silent) return answer({ error: "The Online brain gave no answer. Send your message again" }, 502);
+    if (isDaily(status, said)) return answer({ error: "The Online brain is full for today. It comes back tomorrow", full: true }, 502);
+    if (isBusy(status, said)) return answer({ error: "The Online brain is very busy right now. Send your message again in a minute", busy: true }, 503);
+    return answer({ error: `The Online brain had a problem (${status}). Try again in a moment` }, 502);
   }
 
   if (action === "draw") {

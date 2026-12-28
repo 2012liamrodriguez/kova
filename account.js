@@ -214,7 +214,7 @@ export function onlineEngine() {
     interruptGenerate() { if (stopper) stopper.abort(); },
     chat: { completions: { async create(request) {
       const body = { messages: forOnline(request), stream: !!request.stream, max_tokens: request.max_tokens,
-        temperature: request.temperature, top_p: request.top_p };
+        temperature: request.temperature, top_p: request.top_p, think: !!(request.extra_body && request.extra_body.enable_thinking) }; // Think more
       if (!request.stream) return (await call(body)).json();
       stopper = new AbortController();
       const reply = await call(body, stopper.signal);
