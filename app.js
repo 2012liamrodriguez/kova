@@ -201,6 +201,9 @@ function saveSettings() {
 
 let db = null;
 const ask = (request) => new Promise((done, fail) => { request.onsuccess = () => done(request.result); request.onerror = () => fail(request.error); });
+// A step that never answers (saved chats, the sign-in, the graphics chip) must not leave KOVA stuck on the ball
+const LATE = Symbol("late");
+const inTime = (promise, ms) => Promise.race([promise, new Promise((done) => setTimeout(() => done(LATE), ms))]);
 async function openStore() {
   const request = indexedDB.open("kova", 2);
   request.onupgradeneeded = () => {
@@ -209,7 +212,10 @@ async function openStore() {
     if (!names.contains("facts")) request.result.createObjectStore("facts", { keyPath: "id", autoIncrement: true });
     if (!names.contains("notes")) request.result.createObjectStore("notes", { keyPath: "id", autoIncrement: true }); // KOVA's notes, like on the PC
   };
-  db = await ask(request);
+  request.onblocked = () => toast("Close the other KOVA windows, then open KOVA again.", 7);
+  const opened = await inTime(ask(request), 8000);
+  if (opened === LATE) throw new Error("late");
+  db = opened;
 }
 const store = (name, mode = "readonly") => db.transaction(name, mode).objectStore(name);
 const allOf = async (name) => (db ? ask(store(name).getAll()) : []);
@@ -234,7 +240,8 @@ async function checkGpu() {
   if (window.KOVA_TEST_GPU) return window.KOVA_TEST_GPU;
   if (!navigator.gpu) return { ok: false, reason: "WebGPU is missing in this browser." };
   try {
-    const adapter = await navigator.gpu.requestAdapter();
+    const adapter = await inTime(navigator.gpu.requestAdapter(), 6000); // some phones never answer
+    if (adapter === LATE) return { ok: false, reason: "The phone's graphics chip didn't answer." };
     if (!adapter) return { ok: false, reason: "The browser found no graphics chip it can use." };
     const info = adapter.info || {};
     return { ok: true, f16: adapter.features.has("shader-f16"), info: [info.vendor, info.architecture, info.description].filter(Boolean).join(" · ") };
@@ -383,8 +390,10 @@ function needsAgreement(screen) {
 
 // ---------------------------------------------------------------- the screens
 
+const SCREENS = ["signin", "setup", "cannot", "stuck", "app"];
+
 function show(screen) {
-  for (const name of ["signin", "setup", "cannot", "app"]) $(name).hidden = name !== screen;
+  for (const name of SCREENS) $(name).hidden = name !== screen;
   document.body.classList.toggle("kv-setup", screen !== "app");
 }
 
@@ -1590,25 +1599,40 @@ function speak(text, tries = 0) {
 // ---------------------------------------------------------------- starting
 
 let started = false;
+let step = "";
+// If KOVA can't start, it says so and offers to try again, instead of showing only the ball
+function showStuck(why) {
+  show("stuck");
+  $("stuck-detail").textContent = why || "";
+}
+$("stuck-again").onclick = () => location.reload();
+
 async function start() {
   look();
-  if (started) return proceed();
+  if (started) return proceed().catch((error) => showStuck(`While ${step}: ${error && error.message || error}`));
   started = true;
+  setTimeout(() => {
+    if (SCREENS.every((name) => $(name).hidden)) showStuck(`It got stuck while ${step || "starting"}.`);
+  }, 25000);
   if ("serviceWorker" in navigator && !window.KOVA_TEST_ENGINE) {
     navigator.serviceWorker.register("sw.js").catch(() => { /* still works, just not offline */ });
   }
+  step = "opening your saved chats";
   try {
     await openStore();
     chats = await allOf("chats");
     facts = await allOf("facts");
   } catch (error) {
-    toast("This browser can't keep your chats (private mode?). They will be lost when you close it.", 7);
+    db = null;
+    toast(error && error.message === "late" ? "KOVA couldn't open your saved chats this time. Close KOVA and open it again to see them."
+      : "This browser can't keep your chats (private mode?). They will be lost when you close it.", 7);
   }
-  return proceed();
+  return proceed().catch((error) => showStuck(`While ${step}: ${error && error.message || error}`));
 }
 
 async function proceed() {
   if (account.accountsOn) {
+    step = "checking your account";
     account.init();
     const user = await account.currentUser();
     if (!user) {
@@ -1626,7 +1650,9 @@ async function proceed() {
       afterPlanChange();
     }).catch(() => {});
   }
+  step = "checking the phone's graphics chip";
   gpu = await checkGpu();
+  step = "opening KOVA";
   if (!gpu.ok && !canOnline()) {
     show("cannot");
     $("cannot-detail").textContent = gpu.reason || "";

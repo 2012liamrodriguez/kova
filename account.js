@@ -43,8 +43,25 @@ export function init() {
 
 export async function currentUser() {
   if (!client) return null;
-  const { data } = await client.auth.getSession(); // works without the internet: it's kept on the phone
-  return (data && data.session && data.session.user) || null;
+  try {
+    const late = new Promise((done) => setTimeout(() => done("late"), 8000));
+    const found = await Promise.race([client.auth.getSession(), late]); // works without the internet: it's kept on the phone
+    if (found !== "late") return (found.data && found.data.session && found.data.session.user) || null;
+  } catch (error) { /* another KOVA window had the sign-in, or the network failed */ }
+  return keptUser(); // it didn't answer: the phone's copy of the sign-in answers
+}
+
+function keptUser() {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!/^sb-.+-auth-token(-user)?$/.test(key)) continue;
+      const kept = JSON.parse(localStorage.getItem(key) || "null");
+      const user = kept && (kept.user || (kept.session && kept.session.user));
+      if (user && user.id) return user;
+    }
+  } catch (error) { /* nothing kept */ }
+  return null;
 }
 
 export function onChange(callback) {
