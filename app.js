@@ -104,6 +104,12 @@ const DRAW = /\b(dib[uú]ja(me|lo|la|melo)?|draw( me)?|p[ií]ntame|(crea|cr[eé]
 const REMIX = /\b(draw|redraw|recreate|reimagine|dib[uú]ja(me|lo|la|melo|mela)?|dibujar(me|lo|la)?|redib[uú]ja\w*|p[ií]nta(me|lo|la)|pintar(lo|la)|recr[eé]a(lo|la|r|rlo|rla)?)\b|\b(make|turn|convert|transform|haz|hazl[oa]|hazme|convi[eé]rte(lo|la|me)?|convertir(lo|la)?|transf[oó]rma(lo|la|me)?|p[oó]n(lo|la|le|me)?)\b.{0,30}?\b(style|version|cartoon|anime|pixel art|estilo|versi[oó]n|caricatura)|\b(create|generate|make|crea|cr[eé]a(me|lo)|genera|gen[eé]ra(me|lo)|haz|hazme)\b.{0,30}?\b(image|picture|photo|drawing|imagen|foto|dibujo)/i;
 const CHANGE = /\b(hazl[oa]|ponle|p[oó]nle|c[aá]mbia\w*|agr[eé]ga(le)?|a[nñ][aá]de(le)?|qu[ií]ta(le)?|make it|change|add|remove|otra vez|again|another one|otr[oa] (igual|m[aá]s|pero)|ahora (con|sin|de|en|que))\b/i;
 const HOW_TO = /\b(how (do|to|can|should|would)|c[oó]mo (puedo|se|hago|hacer|dibujo|lo))\b/i;
+// More ways people ask for a picture: "make a imagen of a cat", "create image of...", "I want a picture of...", "imagen de un perro"
+const PIC = "(imagen(es)?|images?|pictures?|pics?|photos?|fotos?|dibujos?|drawings?|ilustraci[oó]n(es)?|illustrations?|wallpapers?|fondos? de pantalla|logos?|p[oó]sters?|[ií]conos?|icons?|avatar)";
+const DRAW_MORE = new RegExp(
+  `\\b(make|create|generate|draw|design|paint|render|haz|hazme|crea|cr[eé]ame|genera|gen[eé]rame|dibuja\\w*|dise[nñ]a\\w*|pinta\\w*)\\b.{0,30}?\\b${PIC}\\b` +
+  `|\\b(want|need|give me|send me|show me|quiero|necesito|dame|env[ií]ame|mu[eé]strame)\\b.{0,15}?\\b${PIC}\\s+(of|de|del|with|con)\\b` +
+  `|^\\s*(an?|una?)?\\s*${PIC}\\s+(of|de|del)\\b`, "i");
 const NEWS_WORDS = /\b(noticias|news|qu[eé] (pas[oó]|est[aá] pasando) (hoy )?en el mundo|what('?s| is) happening (in the world|today))\b/i;
 const FACTY = /[?¿]|\b(qui[eé]n|qui[eé]nes|cu[aá]l|cu[aá]les|cu[aá]ndo|d[oó]nde|cu[aá]nt[oa]s?|qu[eé] (es|son|fue|pas[oó]|hay)|who|what|when|where|which|how (many|much|old|tall|big|long|far)|latest|newest|[uú]ltim[oa]|actual(es|mente)?|hoy|today|ganador|gan[oó]|won|winner|precio|price|clima|weather|temperatura|llover|rain|presidente|president|naci[oó]|born|muri[oó]|died)\b|\b(19|20)\d{2}\b/i;
 const SPANISH = /[ñ¿¡áéíóú]|\b(el|la|los|las|que|de|del|mi|mis|por|para|una|hola|como|donde|cuando|esta|es|son|yo|tu|te|llama|abre|pon|dime|quiero|necesito|hazme|mandale|manda|recuerdame|anota|busca)\b/i;
@@ -690,7 +696,7 @@ async function choose(words, mine, before) {
   if (mine.file) return "ANSWER";
   const draws = settings.pictures && !HOW_TO.test(words);
   if (mine.picture) return draws && REMIX.test(words) ? "IMAGE" : "ANSWER";
-  if (draws && DRAW.test(words)) return "IMAGE";
+  if (draws && (DRAW.test(words) || DRAW_MORE.test(words))) return "IMAGE";
   const lastKova = before.filter((message) => message.role === "assistant").pop();
   if (draws && lastKova && lastKova.made && CHANGE.test(words)) return "IMAGE";
   if (settings.actions && phone.PHONE_WORDS.test(words) && (!HOW_TO.test(words) || /c[oó]mo llego|how do i get/i.test(words))) return "DO";
@@ -738,7 +744,10 @@ async function makePicture(system, history, words, reply, label) {
   label("Imagining your picture");
   const ask = history.slice();
   ask[ask.length - 1] = { ...ask[ask.length - 1], content: ask[ask.length - 1].content + PICTURE };
-  const about = (await quick([system, ...ask], 160)).replace(/^["'\s]+|["'\s]+$/g, "").slice(0, 1200) || words;
+  let about = words; // if the brain is busy, the picture maker gets your own words
+  try {
+    about = (await quick([system, ...ask], 160)).replace(/^["'\s]+|["'\s]+$/g, "").slice(0, 1200) || words;
+  } catch (error) { /* busy: draw from the user's words */ }
   label("Drawing your picture");
   let result;
   try {
