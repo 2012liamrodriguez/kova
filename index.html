@@ -10,6 +10,32 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="KOVA">
+<script>
+// If KOVA can't start, this says why on the screen, even when the app's own code never runs
+window.KOVA_VERSION = "2026-12-28.3";
+window.KOVA_ERRORS = [];
+addEventListener("error", function (event) {
+  var target = event.target;
+  if (target && target !== window) { // a file that didn't load: only KOVA's own code matters here, not fonts or pictures
+    if (target.tagName === "SCRIPT") KOVA_ERRORS.push("couldn't load " + String(target.src).split("/").pop());
+    return;
+  }
+  KOVA_ERRORS.push((event.message || "error") + (event.filename ? " (" + event.filename.split("/").pop() + ":" + event.lineno + ")" : ""));
+}, true);
+addEventListener("unhandledrejection", function (event) {
+  var why = event.reason;
+  KOVA_ERRORS.push("promise: " + (why && (why.message || why.name) || why));
+});
+setTimeout(function () {
+  var names = ["signin", "setup", "cannot", "stuck", "app"];
+  for (var i = 0; i < names.length; i++) { var screen = document.getElementById(names[i]); if (!screen || !screen.hidden) return; }
+  document.getElementById("stuck").hidden = false;
+  document.getElementById("stuck-detail").textContent = "Version " + KOVA_VERSION + ". " +
+    (window.KOVA_STEP ? "It got stuck while " + KOVA_STEP + "." : "KOVA's code didn't start.") +
+    (KOVA_ERRORS.length ? " Problems: " + KOVA_ERRORS.slice(0, 4).join(" | ") : "");
+  document.getElementById("stuck-again").onclick = function () { location.reload(); };
+}, 20000);
+</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -83,8 +109,9 @@
   <div class="setup-box">
     <h1>KOVA</h1>
     <p class="lead">KOVA couldn't start this time.</p>
-    <p class="hint" id="stuck-detail"></p>
+    <p class="hint" id="stuck-detail" style="overflow-wrap: anywhere"></p>
     <button id="stuck-again" class="main-button" type="button">Try again</button>
+    <button id="stuck-fresh" class="plain center" type="button">Get the newest KOVA (your chats stay)</button>
   </div>
 </section>
 
@@ -190,6 +217,16 @@
 </section>
 
 <div id="toast" class="toast" role="status" hidden></div>
+<script>
+// Throws away only KOVA's saved app files (never your chats, notes or the downloaded brain) and loads them again
+document.getElementById("stuck-fresh").onclick = function () {
+  var done = function () { location.replace(location.pathname + "?fresh=" + Date.now()); };
+  var jobs = [];
+  if (window.caches) jobs.push(caches.delete("kova-mobile"));
+  if (navigator.serviceWorker) jobs.push(navigator.serviceWorker.getRegistrations().then(function (all) { return Promise.all(all.map(function (one) { return one.unregister(); })); }));
+  Promise.all(jobs).then(done, done);
+};
+</script>
 <script src="orb.js"></script>
 <script src="lib/supabase.js"></script>
 <script type="module" src="app.js"></script>

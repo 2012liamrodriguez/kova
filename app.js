@@ -1617,11 +1617,14 @@ async function start() {
   if ("serviceWorker" in navigator && !window.KOVA_TEST_ENGINE) {
     navigator.serviceWorker.register("sw.js").catch(() => { /* still works, just not offline */ });
   }
-  step = "opening your saved chats";
+  step = window.KOVA_STEP = "opening your saved chats";
   try {
     await openStore();
-    chats = await allOf("chats");
-    facts = await allOf("facts");
+    const savedChats = await inTime(allOf("chats"), 10000);
+    const savedFacts = await inTime(allOf("facts"), 10000);
+    if (savedChats === LATE || savedFacts === LATE) throw new Error("late");
+    chats = savedChats;
+    facts = savedFacts;
   } catch (error) {
     db = null;
     toast(error && error.message === "late" ? "KOVA couldn't open your saved chats this time. Close KOVA and open it again to see them."
@@ -1632,7 +1635,7 @@ async function start() {
 
 async function proceed() {
   if (account.accountsOn) {
-    step = "checking your account";
+    step = window.KOVA_STEP = "checking your account";
     account.init();
     const user = await account.currentUser();
     if (!user) {
@@ -1650,9 +1653,9 @@ async function proceed() {
       afterPlanChange();
     }).catch(() => {});
   }
-  step = "checking the phone's graphics chip";
+  step = window.KOVA_STEP = "checking the phone's graphics chip";
   gpu = await checkGpu();
-  step = "opening KOVA";
+  step = window.KOVA_STEP = "opening KOVA";
   if (!gpu.ok && !canOnline()) {
     show("cannot");
     $("cannot-detail").textContent = gpu.reason || "";
