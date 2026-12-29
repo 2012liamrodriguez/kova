@@ -4,14 +4,15 @@
 //   manage   -> Polar's page to cancel or change the payment card
 //   delete   -> erases this person's account
 //   draw     -> makes a picture with Cloudflare's free picture maker (FLUX.1 schnell)
-//   chat     -> the Online brain: answers with a model on Cloudflare (Gemma 4), for phones that can't run KOVA's brain inside
+//   chat     -> the Online brain: answers with a model on Cloudflare (gpt-oss-20b, or Gemma 4), for phones that can't run KOVA's brain inside
 // Secrets it needs (Supabase > Edge Functions > Secrets):
 //   POLAR_ACCESS_TOKEN  an Organization Access Token from Polar (Settings > Developers)
 //   POLAR_PRODUCT_ID    the ID of the "KOVA Premium" product in Polar
 //   POLAR_SERVER        "sandbox" while testing, "production" when it's real
 //   CLOUDFLARE_ACCOUNT_ID  your Cloudflare account ID (for pictures)
 //   CLOUDFLARE_API_TOKEN   a Cloudflare API token with "Workers AI" permission (for pictures and the Online brain)
-//   KOVA_BRAIN_MODELS      optional: Cloudflare models for the Online brain, best first, separated by commas
+//   KOVA_ANSWER_MODELS     optional: Cloudflare models for the answers you see, best first, separated by commas
+//   KOVA_BRAIN_MODELS      optional: Cloudflare models for KOVA's short hidden jobs (choosing, memory, pictures), best first
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SUPABASE = Deno.env.get("SUPABASE_URL")!;
@@ -26,10 +27,19 @@ const CLOUDFLARE_ACCOUNT = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") ?? "";
 const CLOUDFLARE_TOKEN = Deno.env.get("CLOUDFLARE_API_TOKEN") ?? "";
 const CLOUDFLARE = Deno.env.get("CLOUDFLARE_API") ?? "https://api.cloudflare.com/client/v4"; // another address only for tests
 
-// The Online brain, best first. When Cloudflare retires a model, KOVA goes on with the next one by itself.
-// Gemma 4 (26B, 4B active) is fast, cheap and very good in Spanish: about 450 answers a day fit in Cloudflare's free part.
-const BRAINS = (Deno.env.get("KOVA_BRAIN_MODELS") ?? "@cf/google/gemma-4-26b-a4b-it,@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b")
-  .split(",").map((name) => name.trim()).filter(Boolean);
+const list = (names: string) => names.split(",").map((name) => name.trim()).filter(Boolean);
+// The Online brain, best first. When one fails or Cloudflare retires it, KOVA goes on with the next one by itself.
+// The answers you see: gpt-oss-20b writes about twice as fast as Gemma 4 on Cloudflare, and also thinks faster in "Think more".
+const ANSWER_BRAINS = list(Deno.env.get("KOVA_ANSWER_MODELS") ?? "@cf/openai/gpt-oss-20b,@cf/google/gemma-4-26b-a4b-it,@cf/zai-org/glm-4.7-flash");
+// Short hidden jobs (choosing how to answer, memory, picture descriptions): Gemma 4 answers them at once, without reasoning first.
+// Gemma 4 (26B, 4B active) is cheap and very good in Spanish.
+const QUICK_BRAINS = list(Deno.env.get("KOVA_BRAIN_MODELS") ?? "@cf/google/gemma-4-26b-a4b-it,@cf/zai-org/glm-4.7-flash,@cf/openai/gpt-oss-20b");
+// These brains always reason a little before answering; reasoning_effort says how much. Their reasoning counts in max_tokens, so they get more room.
+const REASONS = /gpt-oss/i;
+// "Think more" gets this long to think. After that, KOVA answers with what it has thought so far, so it never thinks forever.
+const THINK_LIMIT = Number(Deno.env.get("KOVA_THINK_LIMIT_MS") ?? 20_000);
+// The phone can't draw tables, so the brain is asked not to write them
+const STYLE = "\n(Format: short paragraphs, simple lists and **bold**. Never use tables.)";
 const GONE = /deprecat|not found|no such model|unknown model|5028|5007|invalid model/i;
 // Cloudflare's free part for today is used up (3036, and 4006 in older answers): only then is it "full for today"
 const DAILY = /3036|4006|neurons|daily free allocation/i;
@@ -106,6 +116,40 @@ function textOf(piece: any): string {
   return typeof value === "string" ? value : "";
 }
 
+// The brain's reasoning in one piece (it comes apart from the words)
+// deno-lint-ignore no-explicit-any
+function thoughtsOf(piece: any): string {
+  const choice = piece && typeof piece === "object" && Array.isArray(piece.choices) ? piece.choices[0] : null;
+  const value = choice?.delta?.reasoning_content ?? choice?.delta?.reasoning ?? choice?.message?.reasoning_content ?? choice?.message?.reasoning;
+  return typeof value === "string" ? value : "";
+}
+
+// Splits what a brain writes into words and thoughts, piece by piece. Most brains send their reasoning apart.
+// gpt-oss can also send it inside the words, between <|channel|> marks: only the "final" part is the answer.
+function reader() {
+  let raw = "", sent = 0, thought = 0;
+  return (piece: unknown, end = false) => {
+    const thoughts = thoughtsOf(piece);
+    raw += textOf(piece);
+    if (!raw.includes("<|")) {
+      const open = raw.lastIndexOf("<"); // "<|" may come in the next piece: wait for it
+      const ready = !end && open >= 0 && open > raw.length - 2 ? raw.slice(0, open) : raw;
+      const words = ready.slice(sent);
+      sent = ready.length;
+      return { words, thoughts };
+    }
+    const final = raw.lastIndexOf("<|channel|>final<|message|>");
+    const answerText = final >= 0 ? raw.slice(final + 27).replace(/<\|(end|return|call)\|>[\s\S]*$/, "") : "";
+    const inner = raw.slice(0, final >= 0 ? final : raw.length)
+      .replace(/<\|[a-z_]+\|>(analysis|assistant|commentary)?/g, "").replace(/<\|?[a-z_]*$/, "");
+    const words = answerText.length > sent ? answerText.slice(sent) : "";
+    sent = Math.max(sent, answerText.length);
+    const more = inner.length > thought ? inner.slice(thought) : "";
+    thought = Math.max(thought, inner.length);
+    return { words, thoughts: thoughts + more };
+  };
+}
+
 // What a piece looks like, without its words (they are private): for the logs, when a brain gives no answer
 function shapeOf(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) return depth > 4 ? "[...]" : value.slice(0, 1).map((each) => shapeOf(each, depth + 1));
@@ -131,52 +175,95 @@ async function* piecesOf(reply: Response) {
     if (!line.startsWith("data:") || !data || data === "[DONE]") return null;
     try { return JSON.parse(data); } catch { return null; } // a broken piece: skip it
   };
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    waiting += decoder.decode(value, { stream: true });
-    const lines = waiting.split("\n");
-    waiting = lines.pop() ?? "";
-    for (const line of lines) { const piece = parse(line); if (piece) yield piece; }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      waiting += decoder.decode(value, { stream: true });
+      const lines = waiting.split("\n");
+      waiting = lines.pop() ?? "";
+      for (const line of lines) { const piece = parse(line); if (piece) yield piece; }
+    }
+    const last = parse(waiting.trim());
+    if (last) yield last;
+  } finally {
+    reader.cancel().catch(() => {}); // stopped early (Stop, or thinking too long): Cloudflare stops writing too
   }
-  const last = parse(waiting.trim());
-  if (last) yield last;
 }
 
 const encoder = new TextEncoder();
 const piece = (text: string) => encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: text } }] })}\n\n`);
+const thinking = (text: string) => encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { reasoning: text } }] })}\n\n`);
+type Pieces = AsyncGenerator<unknown, void, unknown>;
+type Rescue = (thoughts: string) => Promise<Pieces | null>;
 
-// Waits for the brain's first words. If it ends without any, KOVA tries the next brain instead of showing nothing.
-// The answer then goes to the phone word by word, always in the same shape (choices[0].delta.content).
-async function startAnswer(reply: Response, streamed: boolean) {
-  const pieces = piecesOf(reply);
+// Waits for the brain's first words (or, with Think more, its first thoughts). If it ends without any,
+// KOVA tries the next brain instead of showing nothing. The answer then goes to the phone word by word,
+// always in the same shape (choices[0].delta.content, and the thoughts in choices[0].delta.reasoning).
+// If the brain thinks too long, or stops after thinking without an answer, rescue() asks for the answer directly.
+async function startAnswer(reply: Response, streamed: boolean, think: boolean, rescue: Rescue) {
+  let pieces: Pieces = piecesOf(reply);
   const seen: unknown[] = [];
   if (!streamed) {
+    const read = reader();
     let words = "";
-    for await (const each of pieces) { words += textOf(each); if (seen.length < 2) seen.push(shapeOf(each)); }
+    for await (const each of pieces) { words += read(each).words; if (seen.length < 2) seen.push(shapeOf(each)); }
     return words.trim() ? { json: { choices: [{ index: 0, message: { role: "assistant", content: words } }] } } : { empty: seen };
   }
-  let first = "";
+  let read = reader();
+  const started = Date.now();
+  let first = { words: "", thoughts: "" };
   let last: unknown = null;
+  let thoughts = "";
   for (;;) {
     const { value, done } = await pieces.next();
     if (done) return { empty: [...seen, last && shapeOf(last)] };
     if (seen.length < 3) seen.push(shapeOf(value)); else last = value;
-    first = textOf(value);
-    if (first) break;
+    first = read(value);
+    thoughts += first.thoughts;
+    if (first.words || (think && first.thoughts)) break;
   }
+  let wrote = !!first.words;
+  let rescued = false;
+  // Thinking too long, or no answer after thinking: the answer comes without more thinking
+  const giveUp = async (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    if (rescued) return false;
+    rescued = true;
+    await pieces.return(undefined);
+    const next = await rescue(thoughts).catch(() => null);
+    if (!next) return false;
+    pieces = next;
+    read = reader();
+    controller.enqueue(thinking("\n"));
+    return true;
+  };
   return {
     stream: new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(piece(first)); },
-      // Each time, it sends the next words. Pieces with no words (the brain's reasoning, or the last piece that only says
-      // it finished) are skipped until words come: if nothing were sent, the stream would never ask again and the answer would freeze.
+      start(controller) {
+        if (first.words) controller.enqueue(piece(first.words));
+        else controller.enqueue(thinking(first.thoughts));
+      },
+      // Each time, it sends the next words (or thoughts). Pieces with nothing to show (the last piece that only says
+      // it finished) are skipped until something comes: if nothing were sent, the stream would never ask again and the answer would freeze.
       async pull(controller) {
         try {
           for (;;) {
+            if (!wrote && think && Date.now() - started > THINK_LIMIT && await giveUp(controller)) continue;
             const { value, done } = await pieces.next();
-            if (done) { controller.enqueue(encoder.encode("data: [DONE]\n\n")); controller.close(); return; }
-            const words = textOf(value);
-            if (words) { controller.enqueue(piece(words)); return; }
+            if (done) {
+              const rest = read(null, true).words; // a last "<" that was waiting
+              if (rest) { wrote = true; controller.enqueue(piece(rest)); }
+              if (!wrote && await giveUp(controller)) continue;
+              controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+              controller.close();
+              return;
+            }
+            const got = read(value);
+            if (got.words) { wrote = true; controller.enqueue(piece(got.words)); return; }
+            if (got.thoughts && !wrote) {
+              thoughts += got.thoughts;
+              if (think) { controller.enqueue(thinking(got.thoughts)); return; }
+            }
           }
         } catch (error) {
           controller.error(error);
@@ -185,6 +272,18 @@ async function startAnswer(reply: Response, streamed: boolean) {
       cancel() { pieces.return(undefined); },
     }),
   };
+}
+
+// What KOVA sends to a brain: each brain gets its own switch for thinking, and room for its reasoning
+function askFor(model: string, ask: ReturnType<typeof cleanChat> & object, think: boolean, extras: boolean, note = "") {
+  const messages = ask.messages.map((message, at) =>
+    at === ask.messages.length - 1 && note ? { ...message, content: `${message.content}${note}` } : message);
+  if (messages[0]?.role === "system") messages[0] = { ...messages[0], content: `${messages[0].content}${STYLE}` };
+  const { think: _think, ...rest } = ask;
+  if (REASONS.test(model)) {
+    return { ...rest, messages, model, max_tokens: ask.max_tokens + (think ? 3000 : 800), ...(extras ? { reasoning_effort: think ? "medium" : "low" } : {}) };
+  }
+  return { ...rest, messages, model, ...(extras ? { chat_template_kwargs: { enable_thinking: think } } : {}) };
 }
 
 // Only addresses that start like the app's own address can be used to come back
@@ -214,10 +313,10 @@ async function handle(request: Request): Promise<Response> {
 
   // Who is asking: the app sends the signed-in person's token
   const asPerson = createClient(SUPABASE, ANON, { global: { headers: { Authorization: request.headers.get("Authorization") ?? "" } } });
-  const { data: { user } } = await asPerson.auth.getUser();
+  // Who is asking, and what they ask, at the same time
+  const [{ data: { user } }, asked] = await Promise.all([asPerson.auth.getUser(), request.json().catch(() => ({}))]);
   if (!user) return answer({ error: "Sign in first" }, 401);
 
-  const asked = await request.json().catch(() => ({}));
   const { action, back, prompt } = asked;
   const admin = createClient(SUPABASE, ADMIN);
 
@@ -235,25 +334,43 @@ async function handle(request: Request): Promise<Response> {
     if (!counted.allowed) {
       return answer({ error: counted.why === "messages" ? "No free messages left today" : "The Online brain is resting until tomorrow", limit: counted.why }, 429);
     }
-    const { think, ...ask } = chat;
+    const { think } = chat;
+    const brains = chat.stream ? ANSWER_BRAINS : QUICK_BRAINS;
+    const call = (body: unknown) => fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/v1/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    // When thinking takes too long or ends without an answer: the answer now, without thinking, from what it thought so far
+    const rescue: Rescue = async (thoughts) => {
+      const note = thoughts.trim()
+        ? `\n\n(Your notes from thinking about this, which the user can't see:\n${thoughts.trim().slice(-6000)}\nNow answer directly, without thinking more.)`
+        : "";
+      for (const model of brains) {
+        for (const extras of [true, false]) {
+          const again = await call(askFor(model, chat, false, extras, note)).catch(() => null);
+          if (again?.ok && again.body) return piecesOf(again);
+          if (again?.status !== 400) break;
+        }
+      }
+      return null;
+    };
     let reply: Response | null = null;
     let said = "";
     let silent = 0; // brains that answered with no words
     // Each brain gets up to 3 tries when Cloudflare is only busy (it asks to wait a little), then the next brain
-    brains: for (const model of BRAINS) {
-      let extras = true; // turning thinking off; if a brain doesn't accept it, it's asked again without
+    brains: for (const model of brains) {
+      let extras = true; // the thinking switch; if a brain doesn't accept it, it's asked again without
       for (let attempt = 0; attempt < 3; attempt++) {
         if (attempt) await wait(attempt * 1500);
-        reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/v1/chat/completions`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ ...ask, model, ...(extras ? { chat_template_kwargs: { enable_thinking: think } } : {}) }),
-        });
+        reply = await call(askFor(model, chat, think, extras));
         if (reply.ok && reply.body) {
-          const started = await startAnswer(reply, ask.stream);
+          const started = await startAnswer(reply, chat.stream, think, rescue);
           if ("stream" in started) {
-            // The answer goes to the phone while Cloudflare writes it, word by word
-            return new Response(started.stream, { headers: { ...HEADERS, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
+            // The answer goes to the phone while Cloudflare writes it, word by word. no-transform: nothing on the way may hold words back to compress them.
+            return new Response(started.stream, {
+              headers: { ...HEADERS, "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" },
+            });
           }
           if ("json" in started) return answer(started.json);
           silent++;
@@ -265,8 +382,8 @@ async function handle(request: Request): Promise<Response> {
         if (reply.status === 400 && extras) { extras = false; attempt--; continue; } // ask again, without the thinking switch
         if (!isBusy(reply.status, said)) break;
       }
-      if (isBusy(reply!.status, said) || GONE.test(said)) continue; // busy or retired: try the next brain
-      break; // a real problem (or today's free part is used up): the others won't work either
+      if (isDaily(reply!.status, said)) break; // today's free part is used up: the others won't work either
+      // busy, retired, or another problem with this brain: try the next one
     }
     const status = reply?.status ?? 0;
     if (reply?.ok && silent) return answer({ error: "The Online brain gave no answer. Send your message again" }, 502);
