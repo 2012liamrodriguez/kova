@@ -882,26 +882,58 @@ async function stream(messages, deep, reply, thinking) {
   }
 }
 
+// While KOVA thinks before answering, the line under the bars shows what it is thinking about
+function showThought(thinking, thoughts) {
+  let line = thinking.querySelector(".thought");
+  if (!line) {
+    line = document.createElement("small");
+    line.className = "thought";
+    thinking.appendChild(line);
+  }
+  const last = thoughts.split("\n").map((each) => each.trim()).filter(Boolean).pop() || "";
+  line.textContent = last.length > 120 ? `…${last.slice(-120)}` : last;
+}
+
 async function streamOnce(messages, deep, reply, thinking, showing) {
-  let live = null, raw = "", painted = 0;
-  const answer = await engine.chat.completions.create({ messages, stream: true, ...options(deep) });
-  for await (const piece of answer) {
-    raw += (piece.choices[0] && piece.choices[0].delta && piece.choices[0].delta.content) || "";
-    const shown = visible(raw);
-    if (!shown) continue;
-    reply.content = shown;
-    if (!live) {
-      thinking.remove();
-      setState("writing");
-      live = bubble(reply, true);
-      $("messages").appendChild(live);
-      showing(live);
+  let live = null, raw = "", thoughts = "", painting = 0;
+  const started = Date.now();
+  // The words are drawn once per screen refresh, as soon as they come (not on a timer)
+  const paint = () => {
+    painting = 0;
+    if (!live) return;
+    live.querySelector(".words").innerHTML = markdown(reply.content);
+    scrollDown();
+  };
+  // Think more: the line says for how long KOVA has been thinking
+  const clock = deep ? setInterval(() => {
+    if (!live) label(`Thinking deeply · ${Math.round((Date.now() - started) / 1000)}s`);
+  }, 1000) : 0;
+  try {
+    const answer = await engine.chat.completions.create({ messages, stream: true, ...options(deep) });
+    for await (const piece of answer) {
+      const delta = (piece.choices[0] && piece.choices[0].delta) || {};
+      if (delta.reasoning && !live) {
+        thoughts += delta.reasoning;
+        showThought(thinking, thoughts);
+      }
+      raw += delta.content || "";
+      const shown = visible(raw);
+      if (!shown) continue;
+      reply.content = shown;
+      if (!live) {
+        thinking.remove();
+        setState("writing");
+        live = bubble(reply, true);
+        $("messages").appendChild(live);
+        showing(live);
+        scrollDown();
+        continue;
+      }
+      if (!painting) painting = requestAnimationFrame(paint);
     }
-    if (Date.now() - painted > 60) {
-      painted = Date.now();
-      live.querySelector(".words").innerHTML = markdown(shown);
-      scrollDown();
-    }
+  } finally {
+    clearInterval(clock);
+    if (painting) cancelAnimationFrame(painting);
   }
   return live;
 }
