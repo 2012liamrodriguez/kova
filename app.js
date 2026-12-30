@@ -39,7 +39,7 @@ const STARTERS = {
   "Brainstorm ideas": "Help me brainstorm ideas. Ask me what the topic is.",
   "Help me write": "Help me write something. Ask me what it is and who it's for.",
 };
-const VERSION = "2026-12-30.6"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
+const VERSION = "2026-12-30.7"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
 const TERMS = "2026-12-27"; // the version of terms.html. A new date asks everybody to accept again.
 const HISTORY = 7000; // letters of the chat KOVA reads with each message (its memory holds about 4000 words)
 const FILE_ROOM = 5000; // letters of a document KOVA reads with each message (the parts about your question)
