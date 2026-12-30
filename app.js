@@ -39,7 +39,7 @@ const STARTERS = {
   "Brainstorm ideas": "Help me brainstorm ideas. Ask me what the topic is.",
   "Help me write": "Help me write something. Ask me what it is and who it's for.",
 };
-const VERSION = "2026-12-30.8"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
+const VERSION = "2026-12-30.9"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
 const TERMS = "2026-12-27"; // the version of terms.html. A new date asks everybody to accept again.
 const HISTORY = 7000; // letters of the chat KOVA reads with each message (its memory holds about 4000 words)
 const FILE_ROOM = 5000; // letters of a document KOVA reads with each message (the parts about your question)
@@ -938,6 +938,7 @@ async function makePicture(system, history, words, reply, label) {
       (account.isPremium() ? "" : ", and with Premium they can make as many as they want"));
   }
   const why = { full: "the picture maker is full for today, for everybody. It works again tomorrow", off: "making pictures isn't turned on in this app yet",
+    busy: "the picture maker is very busy right now. It usually works again in a minute",
     offline: "making pictures needs the internet" }[result.problem] || "the picture maker had a problem. They can try again";
   return NOT_MADE.replace("{}", why);
 }

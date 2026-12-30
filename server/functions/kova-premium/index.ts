@@ -67,19 +67,48 @@ async function polar(path: string, body?: unknown) {
   return { ok: reply.ok, status: reply.status, data };
 }
 
-// One picture from a description in English. Gives back the picture as base64 JPEG.
-async function makePicture(prompt: string) {
-  const reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt, steps: 4, seed: Math.floor(Math.random() * 2 ** 31) }),
-  });
+// The picture makers, best first. FLUX.1 schnell is fast and nearly free; Lucid Origin is the backup when FLUX fails.
+const PICTURE_MAKERS = [
+  { model: "@cf/black-forest-labs/flux-1-schnell", ask: (prompt: string, seed: number) => ({ prompt, steps: 4, seed }) },
+  { model: "@cf/leonardo/lucid-origin", ask: (prompt: string, seed: number) => ({ prompt, seed, width: 768, height: 768, num_steps: 12 }) },
+];
+
+// The picture in an answer: base64 in JSON (result.image), or the picture's own bytes
+async function pictureOf(reply: Response) {
+  const type = reply.headers.get("Content-Type") ?? "";
+  if (type.startsWith("image/")) {
+    const bytes = new Uint8Array(await reply.arrayBuffer());
+    let text = "";
+    for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
+    return { image: bytes.length > 100 ? btoa(text) : "", said: "" };
+  }
   const data = await reply.json().catch(() => ({}));
   const image = data?.result?.image ?? data?.image;
-  if (reply.ok && typeof image === "string" && image.length > 100) return { image };
-  const said = JSON.stringify(data?.errors ?? data).slice(0, 300);
-  if (isDaily(reply.status, said)) return { problem: "full" };
-  return { problem: isBusy(reply.status, said) ? "busy" : `the picture maker answered ${reply.status}: ${said}` };
+  return { image: typeof image === "string" && image.length > 100 ? image : "", said: JSON.stringify(data?.errors ?? data).slice(0, 300) };
+}
+
+// One picture from a description in English. Gives back the picture as base64.
+// When Cloudflare is only busy it tries again; when a picture maker fails, the next one tries.
+async function makePicture(prompt: string) {
+  const seed = Math.floor(Math.random() * 2 ** 31);
+  let problem = "";
+  for (const maker of PICTURE_MAKERS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await wait(1500);
+      const reply = await fetch(`${CLOUDFLARE}/accounts/${CLOUDFLARE_ACCOUNT}/ai/run/${maker.model}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${CLOUDFLARE_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify(maker.ask(prompt, seed)),
+      }).catch((error) => new Response(JSON.stringify({ errors: [{ message: String(error) }] }), { status: 599 }));
+      const { image, said } = await pictureOf(reply);
+      if (reply.ok && image) return { image };
+      console.error(`Picture maker ${maker.model} answered ${reply.status} (try ${attempt + 1}): ${said}`);
+      if (isDaily(reply.status, said)) return { problem: "full" };
+      problem = isBusy(reply.status, said) ? "busy" : `the picture maker answered ${reply.status}: ${said}`;
+      if (problem !== "busy") break; // a real problem with this one: the next picture maker tries
+    }
+  }
+  return { problem };
 }
 
 // What the app may send to the Online brain: only these, and not too much
