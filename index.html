@@ -133,6 +133,12 @@ setTimeout(function () {
     </div>
   </header>
 
+  <div id="update-bar" class="update-bar" role="status" hidden>
+    <span>A new version of KOVA AI is ready.</span>
+    <button id="update-now" class="main-button small" type="button">Update</button>
+    <button id="update-later" class="icon" type="button" aria-label="Later"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+
   <main id="chat">
     <div id="hello" class="hello">
       <h2 id="greeting">What do you need?</h2>
@@ -169,6 +175,10 @@ setTimeout(function () {
     <input id="find" type="search" placeholder="Search chats" autocomplete="off">
     <div class="label" id="chats-label">Your chats</div>
     <nav id="chats"></nav>
+    <button id="install-app" class="plain" type="button" hidden>
+      <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+      Install KOVA AI
+    </button>
     <button id="open-settings" class="plain" type="button">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
       Settings

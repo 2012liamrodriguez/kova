@@ -39,6 +39,7 @@ const STARTERS = {
   "Brainstorm ideas": "Help me brainstorm ideas. Ask me what the topic is.",
   "Help me write": "Help me write something. Ask me what it is and who it's for.",
 };
+const VERSION = "2026-12-30.3"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
 const TERMS = "2026-12-27"; // the version of terms.html. A new date asks everybody to accept again.
 const HISTORY = 7000; // letters of the chat KOVA reads with each message (its memory holds about 4000 words)
 const FILE_ROOM = 5000; // letters of a document KOVA reads with each message (the parts about your question)
@@ -1403,8 +1404,13 @@ async function renderSettings() {
     ${chat && chat.messages.length ? '<button type="button" class="danger" data-delete-chat>Delete this chat</button>' : ""}
     <button type="button" class="danger" data-delete-all>Delete all chats</button>
 
-    <div class="part">Install</div>
-    <p class="note">${installHelp()}</p>`;
+    <div class="part">App</div>
+    <p class="note">KOVA AI · version ${VERSION}</p>
+    <button type="button" class="main-button small" data-check-update>${newest ? "Update now" : "Check for updates"}</button>
+    <p class="note" id="update-note">${newest ? "A new version of KOVA AI is ready." : ""}</p>
+    ${canInstall() ? '<button type="button" class="main-button small" data-install>Install KOVA AI</button>' : ""}
+    <p class="note">${installHelp()}</p>
+    <p class="note">The icon and the name on your home screen are changed by your phone, and that can take a day. On Android you can make it faster: in Chrome, go to <b>chrome://webapks</b> and tap <b>Request update</b> under KOVA.</p>`;
 }
 
 function pictureNote() {
@@ -1414,6 +1420,60 @@ function pictureNote() {
   if (!now.picture_limit) return "";
   return ` ${Math.max(0, now.picture_limit - (now.pictures || 0))} of ${now.picture_limit} pictures left today.`;
 }
+
+// ---------------------------------------------------------------- installing and updating KOVA
+
+const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const onIphone = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let installPrompt = null; // Chrome's own "Install app" window, saved for the button
+const canInstall = () => !installed() && (!!installPrompt || onIphone());
+function showInstall() { $("install-app").hidden = !canInstall(); }
+addEventListener("beforeinstallprompt", (event) => { event.preventDefault(); installPrompt = event; showInstall(); });
+addEventListener("appinstalled", () => { installPrompt = null; showInstall(); toast("KOVA AI is installed. Open it from your home screen."); });
+
+async function install() {
+  if (installPrompt) {
+    const asking = installPrompt;
+    installPrompt = null;
+    try { await asking.prompt(); await asking.userChoice; } catch (error) { /* closed */ }
+    showInstall();
+    return;
+  }
+  if (onIphone()) toast("In Safari, tap Share (the square with an arrow), then Add to Home Screen.", 8);
+  else toast("In Chrome, open the menu (⋮) and tap Install app.", 8);
+}
+$("install-app").onclick = () => { openDrawer(false); install(); };
+
+let newest = null; // the version on the internet, when it's different from this one
+let checkedAt = 0;
+async function checkUpdate() {
+  checkedAt = Date.now();
+  try {
+    const reply = await fetch("version.json", { cache: "no-store" });
+    const data = await reply.json();
+    newest = data && data.version && data.version !== VERSION ? data.version : null;
+  } catch (error) {
+    return "offline";
+  }
+  if (newest && !sessionStorage.getItem(`kova-later-${newest}`)) $("update-bar").hidden = false;
+  return newest ? "new" : "same";
+}
+
+// Throws away only KOVA's saved app files (never your chats, notes or the downloaded brain) and opens the new version
+async function updateNow() {
+  if (busy) return toast("Wait until KOVA finishes its answer.");
+  $("update-bar").hidden = true;
+  toast("Updating KOVA AI...");
+  try {
+    if (window.caches) await caches.delete("kova-mobile");
+    if (navigator.serviceWorker) await Promise.all((await navigator.serviceWorker.getRegistrations()).map((one) => one.unregister()));
+  } catch (error) { /* it loads fresh anyway */ }
+  location.replace(location.pathname + "?fresh=" + Date.now());
+}
+$("update-now").onclick = updateNow;
+$("update-later").onclick = () => { $("update-bar").hidden = true; if (newest) sessionStorage.setItem(`kova-later-${newest}`, "1"); };
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - checkedAt > 30 * 60e3) checkUpdate(); });
+if (/[?&]fresh=/.test(location.search)) history.replaceState(null, "", location.pathname); // back from updating: a clean address
 
 function installHelp() {
   if (matchMedia("(display-mode: standalone)").matches || navigator.standalone) return "KOVA is installed on this phone.";
@@ -1459,6 +1519,16 @@ $("settings-body").addEventListener("click", async (event) => {
     settings[target.dataset.toggle] = !settings[target.dataset.toggle];
     target.setAttribute("aria-checked", settings[target.dataset.toggle]);
     saveSettings();
+  } else if (target.hasAttribute("data-check-update")) {
+    if (newest) return updateNow();
+    target.disabled = true;
+    target.textContent = "Checking...";
+    const found = await checkUpdate();
+    target.disabled = false;
+    target.textContent = found === "new" ? "Update now" : "Check for updates";
+    $("update-note").textContent = found === "new" ? "A new version of KOVA AI is ready." : found === "same" ? "KOVA AI is up to date." : "Connect to the internet to check.";
+  } else if (target.hasAttribute("data-install")) {
+    await install();
   } else if (target.dataset.locked) {
     openPremium(target.dataset.locked);
   } else if (target.dataset.account) {
@@ -1853,6 +1923,8 @@ async function proceed() {
     return;
   }
   openApp(); // the chat shows at once, and KOVA wakes up behind it
+  showInstall();
+  checkUpdate(); // a new version shows a bar with an Update button
   hearing("Waking up KOVA...");
   try {
     waking = load(settings.brain, (report) => hearing(progressText(report).text));
