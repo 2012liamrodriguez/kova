@@ -35,7 +35,7 @@ KOVA's brain runs inside your phone, so it works without the internet once it's 
 | Messages | 30 a day | Unlimited |
 | Brains | Fast, Normal | Fast, Normal, Smart |
 | Think more | | ✓ |
-| Memory between chats | | ✓ |
+| Memory between chats | ✓ | ✓ |
 | Pictures | 3 a day | Unlimited |
 | Word, PowerPoint, Excel and PDF files | | ✓ |
 

@@ -24,14 +24,14 @@ const ONLINE_NOTE = "KOVA's brain can't run on this phone's graphics chip. Use t
   "and there's nothing to download. It needs the internet.";
 const SETTINGS = {
   brain: "", downloaded: "", accepted: "", acceptedSent: "", length: "Normal", language: "Same as mine", deep: false, memory: true,
-  speak: "When I talk", voice: "Español", name: "", about: "", color: "Cosmic", size: "Normal", dark: true, animations: true,
+  speak: "When I talk", voice: "Auto", name: "", about: "", color: "Cosmic", size: "Normal", dark: true, animations: true,
   internet: true, pictures: true, actions: true, safe: true, // new people start with Dark mode and Safe mode on
 };
 const SAFE_NOTE = "Your phone's graphics chip had trouble with the fast version of KOVA's brain. Download the safe version: it uses " +
   "32-bit math, so it's a little bigger and slower, but it works on more phones. Your chats stay.";
 const LENGTHS = { Short: "Answer in 1 to 3 sentences, unless the user asks for more.", Normal: "", Detailed: "Give complete, detailed answers, with examples when they help." };
 const LANGUAGES = { "Same as mine": "", English: "Always answer in English.", "Español": "Always answer in Spanish." };
-const VOICES = { "Español": "es-MX", English: "en-US" };
+const VOICES = { Auto: "", "Español": "es-MX", English: "en-US" }; // Auto: the language you use with KOVA
 const COLORS = ["Cosmic", "Ice", "Emerald", "Sunset", "Ruby"];
 const STARTERS = {
   "Explain something": "Explain something to me. Ask me what I want to understand.",
@@ -39,7 +39,7 @@ const STARTERS = {
   "Brainstorm ideas": "Help me brainstorm ideas. Ask me what the topic is.",
   "Help me write": "Help me write something. Ask me what it is and who it's for.",
 };
-const VERSION = "2026-12-30.5"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
+const VERSION = "2026-12-30.6"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
 const TERMS = "2026-12-27"; // the version of terms.html. A new date asks everybody to accept again.
 const HISTORY = 7000; // letters of the chat KOVA reads with each message (its memory holds about 4000 words)
 const FILE_ROOM = 5000; // letters of a document KOVA reads with each message (the parts about your question)
@@ -209,6 +209,11 @@ function visible(raw) {
 
 let settings = { ...SETTINGS };
 try { settings = { ...SETTINGS, ...JSON.parse(localStorage.getItem("kova-settings") || "{}") }; } catch (error) { /* first time */ }
+if (!settings.voiceAuto) { // once: "Español" was only the old default, so the voice follows your language now
+  if (settings.voice === "Español") settings.voice = "Auto";
+  settings.voiceAuto = true;
+  try { localStorage.setItem("kova-settings", JSON.stringify(settings)); } catch (error) { /* private mode */ }
+}
 function saveSettings() {
   try { localStorage.setItem("kova-settings", JSON.stringify(settings)); } catch (error) { /* private mode */ }
   look();
@@ -763,7 +768,7 @@ function systemPrompt() {
   const lines = [where, LENGTHS[settings.length], LANGUAGES[settings.language]];
   if (settings.name.trim()) lines.push(`The user's name is ${settings.name.trim()}. Use it sometimes, not in every message.`);
   if (settings.about.trim()) lines.push(`What the user wants you to know about them: ${settings.about.trim()}`);
-  if (settings.memory && account.isPremium() && facts.length) {
+  if (settings.memory && facts.length) {
     lines.push("What you remember about the user from earlier chats. Use it when it helps, without listing it, " +
       "and tell them if they ask what you remember:\n" + facts.map((fact) => `- ${fact.fact}`).join("\n"));
   }
@@ -1149,7 +1154,7 @@ async function send(text, how = {}) {
     $("messages").appendChild(bubble(reply));
     scrollDown();
     if (settings.speak === "Always" || (settings.speak === "When I talk" && spoke)) speak(reply.content);
-    if (account.isPremium() && !reply.action && !reply.doc) learning = learn(system, history, reply.content, text).catch(() => {});
+    if (!reply.action && !reply.doc) learning = learn(system, history, reply.content, text).catch(() => {});
     if (!hasKovaName(chat) && !naming.has(chat.id)) { // KOVA gives the chat a short name, like on the PC (also when the first answer had failed)
       const named = chat;
       naming.add(named.id);
@@ -1257,7 +1262,7 @@ function worth(words) {
 }
 
 async function learn(system, history, answer, words) {
-  if (!settings.memory || !account.isPremium() || !worth(words) || !engine) return;
+  if (!settings.memory || !worth(words) || !engine) return;
   const numbered = facts.map((fact, at) => `${at + 1}. ${fact.fact}`).join("\n") || "(nothing yet)";
   const reply = await engine.chat.completions.create({
     messages: [system, ...history, { role: "assistant", content: answer }, { role: "user", content: REMEMBER.replace("{facts}", numbered) }],
@@ -1379,10 +1384,10 @@ async function renderSettings() {
     <p class="note">Press the microphone and talk. Your phone turns your voice into text (usually online). The answers are read by the phone's own voices.</p>
     ${pick("speak", "Read answers aloud", ["When I talk", "Always", "Never"])}
     ${pick("voice", "I talk in", Object.keys(VOICES))}
+    <p class="note">Auto: KOVA listens in the language you use with it, and reads each answer in its own language.</p>
 
     <div class="part">Memory</div>
-    ${premium ? toggle("memory", "Remember things between chats", "KOVA keeps short facts about you and uses them in every chat. They stay on this phone.")
-    : locked("memory", "Remember things between chats", "KOVA keeps short facts about you and uses them in every chat. Premium.")}
+    ${toggle("memory", "Remember things between chats", "KOVA keeps short facts about you and uses them in every chat. They stay on this phone.")}
     <div id="facts">${facts.length ? facts.map((fact) =>
       `<div class="fact"><span>${escape(fact.fact)}</span><button type="button" data-forget="${fact.id}" aria-label="Forget this">${ICONS.close}</button></div>`).join("")
       : '<p class="note">Nothing yet. Tell KOVA about you, or say "remember that...".</p>'}</div>
@@ -1779,7 +1784,7 @@ $("mic").onclick = () => {
   if (listener) { listener.stop(); return; }
   if (!Recognition) { hearing("This browser can't turn voice into text. You can still write to KOVA.", 5); return; }
   const now = new Recognition();
-  now.lang = VOICES[settings.voice] || "es-MX";
+  now.lang = listeningLanguage();
   now.interimResults = true;
   now.continuous = false;
   let heard = "", problem = "";
@@ -1830,6 +1835,26 @@ function bestVoice(lang) {
   return speechSynthesis.getVoices().filter((voice) => voice.lang.toLowerCase().startsWith(base)).sort((a, b) => score(b) - score(a))[0];
 }
 
+// Spanish or English? Counts the little words each one uses most
+const ES_WORDS = /\b(el|la|los|las|que|de|del|y|en|es|por|para|con|una|un|no|se|lo|como|m[aá]s|pero|muy|tambi[eé]n|est[aá]|son|tu|te|mi|yo|hola|qu[eé]|s[ií]|ya|hay|puedes|puedo|aqu[ií]|eso|esto)\b/gi;
+const EN_WORDS = /\b(the|and|is|are|you|to|of|it|that|for|with|this|what|your|can|be|have|i|my|me|do|does|was|will|not|there|here|hello|yes|how|about|just)\b/gi;
+function languageOf(text) {
+  const t = text || "";
+  const es = (t.match(ES_WORDS) || []).length + 3 * (t.match(/[ñ¿¡áéíóú]/gi) || []).length;
+  const en = (t.match(EN_WORDS) || []).length;
+  return es === en ? "" : es > en ? "es" : "en";
+}
+const spanishCode = () => (/^es-/i.test(navigator.language || "") ? navigator.language : "es-MX");
+const englishCode = () => (/^en-/i.test(navigator.language || "") ? navigator.language : "en-US");
+// The language KOVA listens in: your choice, or the language of your last messages
+function listeningLanguage() {
+  if (VOICES[settings.voice]) return VOICES[settings.voice];
+  const mine = (chat ? chat.messages : []).filter((message) => message.role === "user" && message.content).slice(-3).map((message) => message.content).join(" ");
+  const found = languageOf(mine) || (settings.language === "English" ? "en" : settings.language === "Español" ? "es" : "") ||
+    (/^es/i.test(navigator.language || "") ? "es" : /^en/i.test(navigator.language || "") ? "en" : "es");
+  return found === "en" ? englishCode() : spanishCode();
+}
+
 function speakable(text) {
   return text.replace(/```[\s\S]*?```/g, " (code) ").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "")
     .replace(/[*_`#>|~]+/g, "").replace(/^\s*[-•]\s+/gm, "").replace(/[ \t]+/g, " ").trim().slice(0, 4000);
@@ -1839,7 +1864,9 @@ function speak(text, tries = 0) {
   if (!window.speechSynthesis || !text) return;
   if (!speechSynthesis.getVoices().length && tries < 10) { setTimeout(() => speak(text, tries + 1), 300); return; }
   quiet();
-  const lang = settings.language === "English" ? "en-US" : settings.language === "Español" ? "es-MX" : VOICES[settings.voice] || "es-MX";
+  // The voice speaks the answer's own language: Spanish with a Spanish voice, English with an English one
+  const said = languageOf(text) || (settings.language === "English" ? "en" : settings.language === "Español" ? "es" : listeningLanguage().slice(0, 2));
+  const lang = said === "en" ? englishCode() : spanishCode();
   const voice = bestVoice(lang);
   const pieces = (speakable(text).match(/[^.!?¡¿\n]{1,220}(?:[.!?]+|\n+|$)/g) || [text]).map((piece) => piece.trim()).filter(Boolean);
   pieces.forEach((piece, at) => {
