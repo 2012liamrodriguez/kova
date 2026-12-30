@@ -7,7 +7,7 @@
 const KEEP = "kova-mobile";
 const FILES = [
   "./", "./index.html", "./style.css", "./app.js", "./account.js", "./config.js", "./worker.js", "./orb.js",
-  "./internet.js", "./documents.js", "./phone.js", "./eyes.js", "./eyes-worker.js", "./lib/jszip.min.js",
+  "./internet.js", "./documents.js", "./files.js", "./phone.js", "./eyes.js", "./eyes-worker.js", "./lib/jszip.min.js",
   "./lib/web-llm.js", "./lib/supabase.js", "./manifest.webmanifest", "./privacy.html", "./terms.html",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-512.png", "./icons/apple-touch-icon.png",
 ];

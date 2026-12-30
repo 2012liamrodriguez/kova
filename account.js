@@ -174,6 +174,20 @@ export async function useMessage() {
 
 const ask = (action) => callServer({ action, back: appUrl() });
 
+// KOVA reads a web page through its server: phones can't read most websites by themselves.
+// Gives back { url, site, title, about, text } or { problem }.
+export async function readPage(url) {
+  if (!accountsOn) return { problem: "off" };
+  init();
+  try {
+    const { data, error } = await client.functions.invoke("kova-read", { body: { url } });
+    if (error) return { problem: navigator.onLine ? "broken" : "offline" };
+    return data || { problem: "broken" };
+  } catch (error) {
+    return { problem: navigator.onLine ? "broken" : "offline" };
+  }
+}
+
 // ---------------------------------------------------------------- the Online brain
 
 // Only the words go to the Online brain

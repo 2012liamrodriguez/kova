@@ -18,10 +18,12 @@ KOVA's brain runs inside your phone, so it works without the internet once it's 
 
 - Chats like a real assistant, with answers that appear as they're written, and a living orb that thinks with it
 - **Looks things up:** facts on Wikipedia, today's world news and the weather
+- **Reads websites:** send a link and ask "¿qué dice?" or "summarize this", and KOVA reads the page for you
 - **Sees your photos:** send a picture and ask about it (its eyes run on the phone too)
 - **Reads documents:** PDF, Word, PowerPoint and text files
 - **Makes pictures:** "draw me an astronaut cat"
-- **Does things on your phone:** calls, messages, WhatsApp, email, maps, music, alarms, reminders and notes, always with a tap from you
+- **Makes files (Premium):** Word, PowerPoint, Excel and PDF, in KOVA's colors: "hazme una presentación sobre los planetas", "make an Excel budget", "pásalo a PDF". Download them or share them on WhatsApp
+- **Does things on your phone:** calls, messages, WhatsApp, email, maps, music, alarms, reminders and notes, and opens Uber, Waze, Amazon, Netflix, the app store, Google Translate, Instagram and TikTok with things ready, always with a tap from you
 - Remembers what matters to you between chats
 - Talks and listens: press the microphone, and hear the answers
 - Four brains: **Fast**, **Normal** and **Smart** inside the phone, and **Online** (Gemma 4) for any phone
@@ -35,6 +37,7 @@ KOVA's brain runs inside your phone, so it works without the internet once it's 
 | Think more | | ✓ |
 | Memory between chats | | ✓ |
 | Pictures | 3 a day | Unlimited |
+| Word, PowerPoint, Excel and PDF files | | ✓ |
 
 ## Privacy
 
@@ -42,6 +45,6 @@ Your messages, KOVA's answers, your photos, files, notes and what it remembers s
 
 ## Built with
 
-[WebLLM](https://github.com/mlc-ai/web-llm) and Qwen 3.5 for the AI on the phone, [Transformers.js](https://huggingface.co/docs/transformers.js) for its eyes, [PDF.js](https://mozilla.github.io/pdf.js/) and [JSZip](https://stuk.github.io/jszip/) for documents, [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) (FLUX.1 schnell) for pictures, [Supabase](https://supabase.com) for accounts, and [Polar](https://polar.sh) for payments.
+[WebLLM](https://github.com/mlc-ai/web-llm) and Qwen 3.5 for the AI on the phone, [Transformers.js](https://huggingface.co/docs/transformers.js) for its eyes, [PDF.js](https://mozilla.github.io/pdf.js/) and [JSZip](https://stuk.github.io/jszip/) for documents, [PptxGenJS](https://gitbrent.github.io/PptxGenJS/) and [jsPDF](https://github.com/parallax/jsPDF) for the files KOVA makes, [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) (FLUX.1 schnell) for pictures, [Supabase](https://supabase.com) for accounts, and [Polar](https://polar.sh) for payments.
 
-The server part (the database and the `kova-premium` function) is in the [`server`](server) folder.
+The server part (the database and the `kova-premium` and `kova-read` functions) is in the [`server`](server) folder.

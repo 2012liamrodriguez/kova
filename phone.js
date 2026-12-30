@@ -1,5 +1,6 @@
 // KOVA does things on your phone, like it does on your PC: calls, messages, WhatsApp, emails,
-// maps, websites, music, alarms, calendar reminders and notes.
+// maps, websites, music, alarms, calendar reminders and notes, and other apps with things ready:
+// Uber, Waze, calendar events, Amazon, Netflix, the app store, Google Translate, Instagram and TikTok.
 // A web app can't do these by itself, so KOVA prepares each one and you tap a button to do it.
 // Nothing is sent without your tap.
 
@@ -16,6 +17,10 @@ export const PHONE_WORDS = new RegExp([
   String.raw`\b(recu[eé]rdame|recordatorio|remind me|reminder|agenda(lo|r)?|calendario|calendar|cita|evento|event)\b`,
   String.raw`\b(nota|notas|note|notes|apunta(lo|me)?|anota(lo|me)?|gu[aá]rda(lo|me)? (en|como))\b`,
   String.raw`\b(busca(me)?|b[uú]scame|search|google(a|ar)?)\b.{0,30}\b(en (google|internet|youtube)|on (google|youtube)|online)\b`,
+  String.raw`\b(uber|waze|taxi)\b`,
+  String.raw`\b(busca(me)?|b[uú]scame|search|find|encuentra(me)?|mira|look up|ve|ver|watch|compra(r)?|buy|shop)\b.{0,40}\b(en|on|in) (amazon|netflix|instagram|insta|tiktok|spotify|la play store|play store|app store|la tienda)\b`,
+  String.raw`\b(descarga(me)?|desc[aá]rgame|instala(me)?|inst[aá]lame|bajar|baja(me)?|download|install|get)\b.{0,30}\b(app|apps|aplicaci[oó]n|juego|game)\b`,
+  String.raw`\b(google translate|traductor de google|en el traductor|in the translator)\b`,
 ].join("|"), "i");
 
 export const PROMPT = `
@@ -31,6 +36,15 @@ WEB: website
 SEARCH: words to search on Google
 YOUTUBE: words to search on YouTube
 MUSIC: song, artist or playlist for Spotify
+UBER: place to go
+WAZE: place to go
+EVENT: YYYY-MM-DD HH:MM | how many minutes | title | place (the place is optional)
+AMAZON: what to look for
+NETFLIX: movie or show
+STORE: name of the app or game
+TRANSLATE: language code to translate to (en, es, fr, pt, it, de, ja...) | the text
+INSTAGRAM: @username, or words to look for
+TIKTOK: @username, or words to look for
 ALARM: HH:MM | label
 REMIND: YYYY-MM-DD HH:MM | what to remember
 NOTE: short title | the text to save
@@ -48,6 +62,15 @@ cómo llego al estadio hernando siles -> ROUTE: Estadio Hernando Siles, La Paz
 dónde queda el cristo de la concordia -> MAP: Cristo de la Concordia, Cochabamba
 abre youtube -> WEB: youtube.com
 pon música de bad bunny -> MUSIC: Bad Bunny
+pídeme un uber al aeropuerto -> UBER: aeropuerto
+take me to walmart with waze -> WAZE: Walmart
+agenda mañana a las 10 la reunión con el profe, por una hora, en la escuela -> EVENT: {tomorrow} 10:00 | 60 | Reunión con el profe | escuela
+busca audífonos baratos en amazon -> AMAZON: audífonos baratos
+quiero ver stranger things en netflix -> NETFLIX: Stranger Things
+descárgame la app de duolingo -> STORE: Duolingo
+abre el traductor y pon good morning my friend en español -> TRANSLATE: es | good morning my friend
+busca a badbunnypr en instagram -> INSTAGRAM: @badbunnypr
+busca recetas fáciles en tiktok -> TIKTOK: recetas fáciles
 despiértame a las 6:30 -> ALARM: 06:30 | Despertar
 recuérdame mañana a las 5 de la tarde ir al dentista -> REMIND: {tomorrow} 17:00 | Ir al dentista
 anota que tengo que comprar leche y pan -> NOTE: Compras | Comprar leche y pan
@@ -81,11 +104,17 @@ function website(text) {
 }
 
 const pad = (n) => String(n).padStart(2, "0");
+const LANGUAGE_CODES = { english: "en", inglés: "en", ingles: "en", spanish: "es", español: "es", espanol: "es", french: "fr", francés: "fr", frances: "fr",
+  portuguese: "pt", portugués: "pt", portugues: "pt", italian: "it", italiano: "it", german: "de", alemán: "de", aleman: "de", japanese: "ja", japonés: "ja", japones: "ja",
+  chinese: "zh-CN", chino: "zh-CN", korean: "ko", coreano: "ko" };
+const LANGUAGE_NAMES = { en: ["English", "inglés"], es: ["Spanish", "español"], fr: ["French", "francés"], pt: ["Portuguese", "portugués"], it: ["Italian", "italiano"],
+  de: ["German", "alemán"], ja: ["Japanese", "japonés"], "zh-cn": ["Chinese", "chino"], ko: ["Korean", "coreano"] };
+const handle = (words) => (/^@?[\w.]{2,30}$/.test(words.trim()) && (words.trim().startsWith("@") || !/\s/.test(words.trim())) ? words.trim().replace(/^@/, "") : "");
 
 // One line from KOVA's brain -> what to do, or null
 export function parse(line) {
   line = (line || "").trim().replace(/^[`*"]+|[`*"]+$/g, "").split("\n")[0];
-  const found = line.match(/^(CALL|SMS|WHATSAPP|EMAIL|MAP|ROUTE|WEB|SEARCH|YOUTUBE|MUSIC|ALARM|REMIND|NOTE|READ NOTES|DELETE NOTE)\s*:?\s*(.*)$/i);
+  const found = line.match(/^(CALL|SMS|WHATSAPP|EMAIL|MAP|ROUTE|WEB|SEARCH|YOUTUBE|MUSIC|UBER|WAZE|EVENT|AMAZON|NETFLIX|STORE|TRANSLATE|INSTAGRAM|TIKTOK|ALARM|REMIND|NOTE|READ NOTES|DELETE NOTE)\s*:?\s*(.*)$/i);
   if (!found) return null;
   const kind = found[1].toUpperCase();
   const parts = found[2].split("|").map((part) => part.trim());
@@ -103,6 +132,25 @@ export function parse(line) {
     case "SEARCH": return { kind: "search", words: first };
     case "YOUTUBE": return { kind: "youtube", words: first };
     case "MUSIC": return { kind: "music", words: first };
+    case "UBER": return { kind: "uber", place: first };
+    case "WAZE": return { kind: "waze", place: first };
+    case "EVENT": {
+      const when = first.match(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+      if (!when) return null;
+      const minutes = Math.min(Math.max(parseInt(second, 10) || 60, 5), 24 * 60);
+      return { kind: "event", date: `${when[1]}-${when[2]}-${when[3]}`, time: when[4] ? `${pad(when[4])}:${when[5]}` : "09:00", minutes,
+        what: third || second || "KOVA", place: parts.slice(3).join(" | ") };
+    }
+    case "AMAZON": return { kind: "amazon", words: first };
+    case "NETFLIX": return { kind: "netflix", words: first };
+    case "STORE": return { kind: "store", words: first };
+    case "TRANSLATE": {
+      const code = first.toLowerCase().match(/^[a-z]{2}(-[a-z]{2})?$/) ? first.toLowerCase() : (LANGUAGE_CODES[first.toLowerCase()] || "");
+      if (!code) return { kind: "translate", to: "en", text: parts.join(" | ") };
+      return { kind: "translate", to: code, text: parts.slice(1).join(" | ") };
+    }
+    case "INSTAGRAM": return { kind: "instagram", words: first };
+    case "TIKTOK": return { kind: "tiktok", words: first };
     case "ALARM": {
       const time = first.match(/(\d{1,2})[:.h](\d{2})/) || first.match(/^(\d{1,2})$/);
       if (!time || +time[1] > 23) return null;
@@ -134,6 +182,19 @@ export function say(action, spanish) {
     case "search": return es ? `Busco **${action.words}** en Google.` : `Searching Google for **${action.words}**.`;
     case "youtube": return es ? `Busco **${action.words}** en YouTube.` : `Searching YouTube for **${action.words}**.`;
     case "music": return es ? `Pongo **${action.words}** en Spotify.` : `Playing **${action.words}** on Spotify.`;
+    case "uber": return es ? `Preparé tu viaje a **${action.place}** en Uber. Toca el botón: Uber se abre con el destino puesto, y tú confirmas el viaje.` : `I set up your Uber to **${action.place}**. Tap the button: Uber opens with the destination set, and you confirm the ride.`;
+    case "waze": return es ? `Te llevo a **${action.place}** con Waze. Toca el botón para empezar.` : `Let's go to **${action.place}** with Waze. Tap the button to start.`;
+    case "event": return es ? `Evento: **${action.what}**, el ${action.date} a las ${action.time} (${action.minutes} minutos)${action.place ? `, en ${action.place}` : ""}. Toca el botón para agregarlo a tu calendario.`
+      : `Event: **${action.what}**, on ${action.date} at ${action.time} (${action.minutes} minutes)${action.place ? `, at ${action.place}` : ""}. Tap the button to add it to your calendar.`;
+    case "amazon": return es ? `Busco **${action.words}** en Amazon. Tú eliges y compras, si quieres.` : `Searching Amazon for **${action.words}**. You choose and buy, if you want.`;
+    case "netflix": return es ? `Busco **${action.words}** en Netflix.` : `Looking for **${action.words}** on Netflix.`;
+    case "store": return es ? `Busco **${action.words}** en ${iphone() ? "la App Store" : "la Play Store"}. Toca el botón y luego Instalar.` : `Looking for **${action.words}** in the ${iphone() ? "App Store" : "Play Store"}. Tap the button, then Install.`;
+    case "translate": {
+      const name = (LANGUAGE_NAMES[action.to.toLowerCase()] || [action.to, action.to])[es ? 1 : 0];
+      return es ? `Abro Google Translate para pasar *"${action.text}"* al ${name}.` : `Opening Google Translate to put *"${action.text}"* into ${name}.`;
+    }
+    case "instagram": return handle(action.words) ? (es ? `Abro **@${handle(action.words)}** en Instagram.` : `Opening **@${handle(action.words)}** on Instagram.`) : (es ? `Busco **${action.words}** en Instagram.` : `Searching Instagram for **${action.words}**.`);
+    case "tiktok": return handle(action.words) ? (es ? `Abro **@${handle(action.words)}** en TikTok.` : `Opening **@${handle(action.words)}** on TikTok.`) : (es ? `Busco **${action.words}** en TikTok.` : `Searching TikTok for **${action.words}**.`);
     case "alarm": {
       const time = `${pad(action.hour)}:${pad(action.minute)}`;
       if (iphone()) return es ? `En iPhone no puedo poner alarmas, pero puedo agregarte un recordatorio a las **${time}** en tu calendario, con aviso.` : `On iPhone I can't set alarms, but I can add a reminder at **${time}** to your calendar, with an alert.`;
@@ -153,7 +214,10 @@ export function buttonLabel(action, spanish) {
     email: es ? "Abrir el correo" : "Open the email", map: es ? "Abrir el mapa" : "Open the map", route: es ? "Ver la ruta" : "Get directions",
     web: es ? "Abrir" : "Open", search: es ? "Buscar en Google" : "Search on Google", youtube: es ? "Abrir YouTube" : "Open YouTube",
     music: es ? "Abrir Spotify" : "Open Spotify", alarm: iphone() ? (es ? "Agregar al calendario" : "Add to calendar") : (es ? "Poner la alarma" : "Set the alarm"),
-    remind: es ? "Agregar al calendario" : "Add to calendar",
+    remind: es ? "Agregar al calendario" : "Add to calendar", event: es ? "Agregar al calendario" : "Add to calendar",
+    uber: es ? "Abrir Uber" : "Open Uber", waze: es ? "Abrir Waze" : "Open Waze", amazon: es ? "Abrir Amazon" : "Open Amazon",
+    netflix: es ? "Abrir Netflix" : "Open Netflix", store: iphone() ? (es ? "Abrir la App Store" : "Open the App Store") : (es ? "Abrir la Play Store" : "Open the Play Store"),
+    translate: es ? "Abrir Google Translate" : "Open Google Translate", instagram: es ? "Abrir Instagram" : "Open Instagram", tiktok: es ? "Abrir TikTok" : "Open TikTok",
   }[action.kind] || (es ? "Hacerlo" : "Do it");
 }
 
@@ -167,28 +231,29 @@ async function pickNumber() {
   return person && person.tel && person.tel[0] ? digits(person.tel[0]) : "";
 }
 
-function calendarFile(title, start, minutes = 30) {
+function calendarFile(title, start, minutes = 30, place = "") {
   const stamp = (date) => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
   const end = new Date(start.getTime() + minutes * 60e3);
   const clean = (text) => text.replace(/[\\;,]/g, (c) => "\\" + c).replace(/\n/g, "\\n");
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//KOVA//Mobile//EN", "BEGIN:VEVENT",
-    `UID:${Date.now()}@kova`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(start)}`, `DTEND:${stamp(end)}`, `SUMMARY:${clean(title)}`,
+    `UID:${Date.now()}@kova`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(start)}`, `DTEND:${stamp(end)}`, `SUMMARY:${clean(title)}`, ...(place ? [`LOCATION:${clean(place)}`] : []),
     "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${clean(title)}`, "TRIGGER:PT0M", "END:VALARM", "END:VEVENT", "END:VCALENDAR"];
   return new Blob([lines.join("\r\n")], { type: "text/calendar" });
 }
 
-function openCalendar(title, start) {
+function openCalendar(title, start, minutes = 30, place = "") {
   if (iphone()) {
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(calendarFile(title, start));
+    link.href = URL.createObjectURL(calendarFile(title, start, minutes, place));
     link.download = "KOVA reminder.ics";
     link.click(); // Safari asks "Add to Calendar"
     setTimeout(() => URL.revokeObjectURL(link.href), 60e3);
     return;
   }
   const stamp = (date) => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-  const end = new Date(start.getTime() + 30 * 60e3);
-  open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${stamp(start)}/${stamp(end)}`, "_blank");
+  const end = new Date(start.getTime() + minutes * 60e3);
+  open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${stamp(start)}/${stamp(end)}` +
+    (place ? `&location=${encodeURIComponent(place)}` : ""), "_blank");
 }
 
 function go(url) {
@@ -215,6 +280,20 @@ export async function perform(action) {
     case "search": go(`https://www.google.com/search?q=${encodeURIComponent(action.words)}`); return true;
     case "youtube": go(`https://www.youtube.com/results?search_query=${encodeURIComponent(action.words)}`); return true;
     case "music": go(`https://open.spotify.com/search/${encodeURIComponent(action.words)}`); return true;
+    case "uber": go(`https://m.uber.com/ul/?action=setPickup&pickup=my_location&dropoff[formatted_address]=${encodeURIComponent(action.place)}`); return true;
+    case "waze": go(`https://waze.com/ul?q=${encodeURIComponent(action.place)}&navigate=yes`); return true;
+    case "event": {
+      const [year, month, day] = action.date.split("-").map(Number);
+      const [hour, minute] = action.time.split(":").map(Number);
+      openCalendar(action.what, new Date(year, month - 1, day, hour, minute), action.minutes, action.place);
+      return true;
+    }
+    case "amazon": go(`https://www.amazon.com/s?k=${encodeURIComponent(action.words)}`); return true;
+    case "netflix": go(`https://www.netflix.com/search?q=${encodeURIComponent(action.words)}`); return true;
+    case "store": go(iphone() ? `https://apps.apple.com/us/search?term=${encodeURIComponent(action.words)}` : `https://play.google.com/store/search?q=${encodeURIComponent(action.words)}&c=apps`); return true;
+    case "translate": go(`https://translate.google.com/?sl=auto&tl=${encodeURIComponent(action.to)}&text=${encodeURIComponent(action.text)}&op=translate`); return true;
+    case "instagram": go(handle(action.words) ? `https://www.instagram.com/${encodeURIComponent(handle(action.words))}/` : `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(action.words)}`); return true;
+    case "tiktok": go(handle(action.words) ? `https://www.tiktok.com/@${encodeURIComponent(handle(action.words))}` : `https://www.tiktok.com/search?q=${encodeURIComponent(action.words)}`); return true;
     case "alarm": {
       if (iphone()) {
         const start = new Date();
