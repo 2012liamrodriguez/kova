@@ -39,7 +39,7 @@ const STARTERS = {
   "Brainstorm ideas": "Help me brainstorm ideas. Ask me what the topic is.",
   "Help me write": "Help me write something. Ask me what it is and who it's for.",
 };
-const VERSION = "2026-12-30.7"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
+const VERSION = "2026-12-30.8"; // KOVA's version. When you publish a change, change it here AND in version.json, so phones offer the update.
 const TERMS = "2026-12-27"; // the version of terms.html. A new date asks everybody to accept again.
 const HISTORY = 7000; // letters of the chat KOVA reads with each message (its memory holds about 4000 words)
 const FILE_ROOM = 5000; // letters of a document KOVA reads with each message (the parts about your question)
@@ -56,7 +56,8 @@ If a question is unclear, ask one short question before answering.
 For math and code, check your work before you answer.
 Start with the answer. Keep simple answers short, and give detail when the topic needs it.
 Reply in the language the user writes in.
-You run inside the user's phone. The app does things for you: it looks things up on the internet, looks at photos, makes pictures, makes Word, PowerPoint, Excel and PDF files, and prepares actions on the phone. When it does, your message has notes about it. Without notes, you can't browse the internet. If you are not sure of a fact, say so.`;
+You run inside the user's phone. The app does things for you: it looks things up on the internet, looks at photos, makes pictures, makes Word, PowerPoint, Excel and PDF files, and prepares actions on the phone. When it does, your message has notes about it. Without notes, you can't browse the internet. If you are not sure of a fact, say so.
+Never pretend that you made a picture or a file, and never write placeholders like [Image of a dog]: only the app makes them, and a note tells you when it did.`;
 
 // ---- choosing how to answer (the same idea as on the PC)
 const CHOOSE = `
@@ -112,6 +113,13 @@ const DRAW_MORE = new RegExp(
   `\\b(make|create|generate|draw|design|paint|render|haz|hazme|crea|cr[eé]ame|genera|gen[eé]rame|dibuja\\w*|dise[nñ]a\\w*|pinta\\w*)\\b.{0,30}?\\b${PIC}\\b` +
   `|\\b(want|need|give me|send me|show me|quiero|necesito|dame|env[ií]ame|mu[eé]strame)\\b.{0,15}?\\b${PIC}\\s+(of|de|del|with|con)\\b` +
   `|^\\s*(an?|una?)?\\s*${PIC}\\s+(of|de|del)\\b`, "i");
+// Short asks that may be for a picture: "make a dog", "draw me a horse", "dibuja un gato", or "a cat?" right after a picture.
+// They can also be something else ("make a cake", "create a story"), so the brain decides in a moment (wantsPicture).
+const MAYBE_DRAW = /^\s*(please\s+|pls\s+|por favor\s+)?(make|create|generate|draw|paint|design|haz(me)?|cr[eé]a(me)?|gen[eé]ra(me)?|dib[uú]ja(me)?|p[ií]nta(me)?|dise[nñ]a(me)?)\s+(me\s+)?(an?|some|the|my|una?|unos|unas|el|la|los|las|mi)\s+\S+/i;
+const SHORT_THING = /^\s*(and|now|also|what about|how about|then|y|ahora|tambi[eé]n|y ahora|otro|otra)?\s*(an?|some|the|una?|unos|unas|el|la)\s+\S+(\s+\S+){0,7}\s*[?!.]*\s*$/i;
+const WANTS_PICTURE = `
+
+(Don't answer the message above. Does the user want the app to make a picture for them now (a drawing, photo, illustration, logo or wallpaper)? Examples: "make a dog" -> YES. "dibuja un gato" -> YES. "a cat?" right after a picture -> YES. "make a cake" -> NO. "make a plan" -> NO. "create a story" -> NO. "haz una lista" -> NO. Reply with only YES or NO.)`;
 const NEWS_WORDS = /\b(noticias|news|qu[eé] (pas[oó]|est[aá] pasando) (hoy )?en el mundo|what('?s| is) happening (in the world|today))\b/i;
 const FACTY = /[?¿]|\b(qui[eé]n|qui[eé]nes|cu[aá]l|cu[aá]les|cu[aá]ndo|d[oó]nde|cu[aá]nt[oa]s?|qu[eé] (es|son|fue|pas[oó]|hay)|who|what|when|where|which|how (many|much|old|tall|big|long|far)|latest|newest|[uú]ltim[oa]|actual(es|mente)?|hoy|today|ganador|gan[oó]|won|winner|precio|price|clima|weather|temperatura|llover|rain|presidente|president|naci[oó]|born|muri[oó]|died)\b|\b(19|20)\d{2}\b/i;
 const SPANISH = /[ñ¿¡áéíóú]|\b(el|la|los|las|que|de|del|mi|mis|por|para|una|hola|como|donde|cuando|esta|es|son|yo|tu|te|llama|abre|pon|dime|quiero|necesito|hazme|mandale|manda|recuerdame|anota|busca)\b/i;
@@ -851,6 +859,7 @@ async function choose(words, mine, before) {
   const lastKova = before.filter((message) => message.role === "assistant").pop();
   if (draws && lastKova && lastKova.made && CHANGE.test(words)) return "IMAGE";
   if (settings.actions && phone.PHONE_WORDS.test(words) && (!HOW_TO.test(words) || /c[oó]mo llego|how do i get/i.test(words))) return "DO";
+  if (draws && (MAYBE_DRAW.test(words) || (lastKova && lastKova.made && SHORT_THING.test(words))) && await wantsPicture(words, before)) return "IMAGE";
   if (!settings.internet || !navigator.onLine) return "ANSWER";
   if (NEWS_WORDS.test(words)) return "NEWS";
   if (!FACTY.test(words)) return "ANSWER";
@@ -859,6 +868,20 @@ async function choose(words, mine, before) {
   const line = (await quick([{ role: "system", content: "You choose how to answer. Reply with one line." }, ...context,
     { role: "user", content: words + CHOOSE }], 40)).split("\n")[0].trim();
   return /^(WIKI (en|es)\s*:|NEWS|WEATHER)/i.test(line) ? line : "ANSWER";
+}
+
+// For "make a dog" and the like: a picture, or something else? A one-word answer from the quick brain.
+async function wantsPicture(words, before) {
+  const context = before.slice(-2).map((message) => ({ role: message.role,
+    content: (message.made ? "(KOVA made a picture.) " : "") + (message.content || "").slice(0, 300) }));
+  while (context.length && context[0].role !== "user") context.shift();
+  try {
+    const line = await quick([{ role: "system", content: "You decide if the user wants a picture. Reply with one word." }, ...context,
+      { role: "user", content: words + WANTS_PICTURE }], 5);
+    return /^\W*(yes|s[ií])\b/i.test(line);
+  } catch (error) {
+    return false; // no brain right now: KOVA just answers
+  }
 }
 
 // A photo, made smaller to keep in the chat
