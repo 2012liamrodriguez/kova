@@ -1,6 +1,6 @@
 {
-  "name": "KOVA",
-  "short_name": "KOVA",
+  "name": "KOVA AI",
+  "short_name": "KOVA AI",
   "description": "Your personal AI assistant. It runs inside your phone, without the internet.",
   "id": "./",
   "start_url": "./",
@@ -10,8 +10,21 @@
   "background_color": "#07060F",
   "theme_color": "#07060F",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }
